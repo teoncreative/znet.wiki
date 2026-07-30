@@ -1,5 +1,6 @@
 Both are on by default, both are negotiated during the handshake, and both are
-decided by one side rather than agreed between them.
+decided by one side rather than agreed between them. Neither depends on the
+transport: they sit above the session and work identically on ZDT and on TCP.
 
 ```cpp
 void ConfigureSecurity() {
@@ -35,9 +36,14 @@ one decides. `p2p::IsInitiator` tells you which you are.
 
 ## Encryption
 
-A 2048-bit Diffie-Hellman exchange during the handshake, then **AES-256-CBC** on
-every message. Handled entirely inside the session — no keys to manage, no
+A 2048-bit Diffie-Hellman exchange during the handshake, then **AES-256-GCM** on
+every message. Handled entirely inside the session: no keys to manage, no
 certificates to install, nothing to call.
+
+The exchange is ephemeral: keys exist only for the lifetime of the session and
+are derived per direction, so the two halves of a connection never share one.
+Encrypting adds 24 bytes per message over an unencrypted session, and the
+ciphertext is the same length as its input.
 
 Turn it off only on an already-trusted transport, or to measure what the crypto
 costs. On the benchmark machine it costs roughly 1.1x at 8 KiB payloads.
@@ -45,41 +51,59 @@ costs. On the benchmark machine it costs roughly 1.1x at 8 KiB payloads.
 ### What it gives you, precisely
 
 **Confidentiality against a passive observer.** Someone capturing traffic cannot
-read it.
+read it, and cannot read it later either: nothing on disk decrypts a recorded
+capture once the session has ended.
 
-That is the whole of it, and the two gaps below are worth understanding before
-you rely on this for anything that matters.
+**Integrity and authenticity against anyone without the session key.** GCM
+authenticates every message, so ciphertext altered in flight fails its tag and
+is dropped rather than decrypted and delivered. Replays are dropped too: each
+message carries a counter, and one already seen is refused. A message that
+reaches your handler arrived exactly once, unmodified, from whoever holds the
+session key.
+
+Counters run **per independently-ordered stream**, each with its own window of
+the last 64, which is what lets reordered messages through. On ZDT that stream
+is the [channel](Choosing-a-Transport#channels); on TCP there is one ordered
+pipe and so one counter. Separate windows matter because unreliable sends may
+arrive out of order, and a channel waiting on a retransmit can fall arbitrarily
+far behind one that is still delivering, so a shared window would refuse the
+stalled channel's messages as too old. Within a single stream, a message
+reordered by more than 64 behind that stream's newest arrival cannot be proven
+unseen and is dropped as though the network had lost it; ordinary reordering
+inside one stream is nowhere near that wide.
+
+That last clause is the gap, and it is worth understanding before relying on
+this for anything that matters.
 
 **No peer authentication.** The Diffie-Hellman exchange is unsigned: there are no
 certificates, no public-key pinning, and no identity check of any kind. It
 protects against someone *listening*, not against someone *positioned between
-you*, who can complete a separate exchange with each side and read everything.
+you*, who can complete a separate exchange with each side and hold a valid
+session key to both. Against that attacker the integrity guarantee above says
+only "unmodified since the interceptor sent it".
 
-**No integrity protection.** CBC mode is not authenticated and znet adds no MAC,
-so modified ciphertext is decrypted and delivered rather than rejected. An
-attacker who can alter bytes in flight can corrupt your messages undetectably at
-the transport layer. ZDT's checksums catch accidental corruption, not deliberate
-tampering.
-
-Despite the README's wording, this is **not TLS** and should not be treated as
-equivalent to it.
+So this is **not TLS** and should not be treated as equivalent to it. What it
+defeats is observation and tampering by anyone off the path; what it does not
+establish is who is on the other end.
 
 ### What to do about it
 
 For a game talking to your own server over the internet, this is usually
-acceptable: it defeats casual packet sniffing, which is the realistic threat.
+acceptable: it defeats casual packet sniffing and packet editing, which is the
+realistic threat.
 
 If you need more:
 
 - **Authenticate at the application layer.** Send a token in your first packet
   and check it before swapping in your real handler. This tells you who the peer
-  is, though it does not fix the MITM gap on its own — an interceptor can relay
-  the token.
-- **For anything genuinely sensitive** — credentials, payment data, personal
-  information — run znet inside a transport that authenticates, or do not send
-  it over znet.
-- **Do not rely on message integrity.** Validate what you deserialize. A packet
-  that decrypts is not a packet you can trust.
+  is, though it does not fix the MITM gap on its own, since an interceptor can
+  relay the token.
+- **For anything genuinely sensitive**, meaning credentials, payment data or
+  personal information, run znet inside a transport that authenticates, or do
+  not send it over znet.
+- **Validate what you deserialize anyway.** A packet that authenticates proves
+  the sender held the session key, not that its contents make sense. A
+  compromised or malicious peer is still a peer.
 
 ## Compression
 
@@ -106,7 +130,7 @@ Measured break-even is near 96 bytes for text and 128 for binary game state, so
 the default sits where compressing stops being actively harmful.
 
 The compression type is recorded per message, so one session freely mixes
-compressed and uncompressed messages — there is no renegotiation and no cost to
+compressed and uncompressed messages, with no renegotiation and no cost to
 crossing the threshold in either direction. Setting it to zero compresses
 everything, which is almost always worse.
 
@@ -119,7 +143,14 @@ your packet -> serialize -> compress (if over threshold) -> encrypt -> transport
 ```
 
 Incoming reverses it. Compression sits inside encryption, so an observer sees
-neither your data nor its compressibility.
+your data compressed and then encrypted, never the plaintext.
+
+What an observer does still see is **length**. The ciphertext is exactly as long
+as the compressed plaintext, so message sizes reveal how well your traffic
+compressed. That matters only if attacker-influenced content shares a message
+with something secret, where the size becomes a hint about the secret; if that
+describes your traffic, set `compression = CompressionType::None` for those
+messages.
 
 ## Verifying it is on
 

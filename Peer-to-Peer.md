@@ -67,7 +67,7 @@ int RunPeer() {
 | --- | --- | --- |
 | `PeerLocatorReadyEvent` | Registered with the rendezvous server | `peer_name()`, `endpoint()` |
 | `PeerConnectedEvent` | The punch succeeded and a session exists | `session()`, `punch_id()`, `self_peer_name()`, `target_peer_name()` |
-| `PeerLocatorCloseEvent` | The locator shut down | — |
+| `PeerLocatorCloseEvent` | The locator shut down | None |
 
 ## Two things that catch people out
 
@@ -81,8 +81,8 @@ again.
 
 **Somebody has to be the server.** Both peers run identical code, so without a
 tiebreak both would wait for the other to speak first. `p2p::IsInitiator` derives
-the answer from the punch id and the two names, so the two sides always disagree
-— exactly one gets `true`.
+the answer from the punch id and the two names, so the two sides always
+disagree: exactly one gets `true`.
 
 This also decides encryption: the initiator is the accepting side, so its
 `options` are what the session adopts. See
@@ -94,11 +94,20 @@ This also decides encryption: the initiator is the accepting side, so its
 connection. ZDT is the better fit: it is UDP underneath, and UDP hole punching
 works through more NATs than TCP's does.
 
+Note that this one **defaults to `ConnectionType::TCP`**, unlike `ClientConfig`
+and `ServerConfig`, which default to ZDT. If you want ZDT for a punched
+connection, say so:
+
+```cpp
+p2p::PeerLocatorConfig config{"rendezvous.example.com", 25000};
+config.connection_type = ConnectionType::ZDT;
+```
+
 ## Limits
 
 Hole punching does not always work. Symmetric NATs assign a different external
 port per destination, so the address learned from the rendezvous server is not
-the one your peer must send to. There is no fallback relay in znet — if the punch
+the one your peer must send to. There is no fallback relay in znet: if the punch
 fails, it fails, and your application decides what to do next.
 
 ## Running a rendezvous server
@@ -110,8 +119,8 @@ cmake --build build --target rendezvous-server
 ./build/rendezvous-server/rendezvous-server
 ```
 
-It needs a public address both peers can reach. It only brokers introductions —
-no traffic flows through it once the punch succeeds.
+It needs a public address both peers can reach. It only brokers introductions,
+and no traffic flows through it once the punch succeeds.
 
 ## Status
 
@@ -126,5 +135,5 @@ gaps as of this writing:
 - `~PeerLocator` does not join its task
 
 Treat it as usable but not yet hardened. The
-[p2p example](https://github.com/irrld/znet/tree/main/examples/p2p) is the
+[p2p example](https://github.com/teoncreative/znet/tree/main/examples/p2p) is the
 working reference.

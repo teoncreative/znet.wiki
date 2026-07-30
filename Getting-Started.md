@@ -3,7 +3,7 @@
 As a submodule:
 
 ```bash
-git submodule add https://github.com/irrld/znet.git external/znet
+git submodule add https://github.com/teoncreative/znet.git external/znet
 git submodule update --init --recursive
 ```
 
@@ -31,6 +31,11 @@ target_link_libraries(your_target PRIVATE znet)
 | `ZNET_USE_EXTERNAL_ZSTD` | `OFF` | Use a zstd you provide instead of the bundled one |
 | `ZNET_ENABLE_METRICS` | `ON` | `OFF` compiles the counters out entirely |
 | `ZNET_ENABLE_LTO` | `ON` | Link-time optimization for release builds, silently skipped where unsupported |
+| `ZNET_MAX_READ_ELEMENTS` | `65536` | Largest element count a vector, map or array read accepts. `0` removes the ceiling |
+| `ZNET_MAX_READ_STRING_LENGTH` | `65536` | Longest string a read accepts, in bytes. `0` removes the ceiling |
+| `ZNET_BUILD_EXTENSIONS` | `ON` | The optional [extensions](Extensions). Each skips itself when its dependency is missing |
+| `ZNET_EXT_ALLOW_FETCH` | `ON` | `OFF` stops extensions downloading a missing dependency; they skip instead |
+| `ZNET_EXT_<NAME>` | `ON` | One extension off, e.g. `-DZNET_EXT_BULLET=OFF`. Names are in the [extensions](Extensions) page |
 
 ## A server
 
@@ -150,24 +155,29 @@ int RunClient() {
 The third `ClientConfig` field is the connection timeout. Zero disables it,
 which means a client dialing an address that never answers waits forever.
 
-## Switching to reliable UDP
+## Which transport those used
 
-One field, and nothing above it changes:
+Neither config above named a transport, so both got the default: **ZDT**,
+znet's reliable-UDP transport. One field switches to TCP, and nothing above it
+changes:
 
 ```cpp
 ClientConfig config{"127.0.0.1", 25000, std::chrono::seconds(10),
-                    ConnectionType::ZDT};
+                    ConnectionType::TCP};
 ```
 
-The server needs the same, and both ends must agree. What that buys, and what it
-costs, is in [Choosing a Transport](Choosing-a-Transport).
+The server needs the same, and both ends must agree. What each one buys, and
+what it costs, is in [Choosing a Transport](Choosing-a-Transport). The short
+version: stay on ZDT unless something in your environment only passes TCP.
 
 ## Where to look next
 
 - Messages of your own: [Packets and Serialization](Packets-and-Serialization)
 - What else you can respond to: [Events](Events)
+- Keeping per-connection state: [Session State](Session-State)
 - Before you call znet from your own threads: [Threading Model](Threading-Model)
 
-Full programs live in the [examples](https://github.com/irrld/znet/tree/main/examples)
-folder: `basic` for TCP, `zdt` for reliable UDP, `multiversion` for negotiating
-packet versions between builds, and `p2p` for hole punching.
+Full programs live in the [examples](https://github.com/teoncreative/znet/tree/main/examples)
+folder: `basic` for TCP, `zdt` for reliable UDP, `userptr` for attaching your own
+state to a connection, `multiversion` for negotiating packet versions between
+builds, and `p2p` for hole punching.

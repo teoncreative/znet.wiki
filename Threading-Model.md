@@ -3,14 +3,14 @@ than on the thread that created the server or client. This page is the contract.
 
 ## The threads
 
-**Client** — two, plus whatever the transport runs.
+**Client:** two, plus whatever the transport runs.
 
 | Thread | Runs |
 | --- | --- |
 | Loop | Drives the session: reads, dispatches your handlers, flushes |
 | Encoder | Serializes queued packets so encoding overlaps the flush |
 
-**Server** — one acceptor plus a worker pool.
+**Server:** one acceptor plus a worker pool.
 
 | Thread | Runs |
 | --- | --- |
@@ -21,8 +21,8 @@ A ZDT server adds a receive thread that takes datagrams off the shared UDP
 socket and routes them to the right session.
 
 Workers get sessions by least-loaded assignment at promotion. A session stays
-with its worker for life, so all of *one* session's callbacks are serialized —
-but a session **changes threads once**, from the acceptor to its worker, when
+with its worker for life, so all of *one* session's callbacks are serialized.
+But a session **changes threads once**, from the acceptor to its worker, when
 its handshake completes.
 
 ## What calls your code
@@ -40,7 +40,7 @@ its handshake completes.
 protect state belonging to a single session.
 
 **Different sessions run concurrently**, on different workers. Anything shared
-across sessions — a room list, a player registry, a shared codec — is touched
+across sessions, a room list, a player registry, a shared codec, is touched
 concurrently and needs its own synchronization. A shared `Codec` is safe because
 serializers are stateless and it is not mutated after setup; mutating one while
 sessions are live is not.
@@ -51,7 +51,7 @@ your own thread pool.
 
 **A session can move between threads once.** The acceptor drives it during the
 handshake; a worker drives it afterwards. Since the two never overlap, ordinary
-non-atomic state is fine — but code that latches a thread id at construction and
+non-atomic state is fine. But code that latches a thread id at construction and
 asserts it later will be wrong.
 
 ## What you may call, and from where
@@ -62,10 +62,10 @@ mid-encode. Check the return value: `false` means full.
 
 `Close` is safe from any thread.
 
-`SetCodec` and `SetHandler` are meant to be called from the session's own thread
-— which is what you get inside the connected event or inside an `OnPacket`.
-Calling them from elsewhere while the session is live races the thread that
-reads them.
+`SetCodec` and `SetHandler` are meant to be called from the session's own
+thread, which is what you get inside the connected event or inside an
+`OnPacket`. Calling them from elsewhere while the session is live races the
+thread that reads them.
 
 `metrics()` is a snapshot and safe to read from any thread. Values may be
 slightly stale; see [Metrics](Metrics).
@@ -74,7 +74,7 @@ slightly stale; see [Metrics](Metrics).
 
 Messages sent on one session arrive in the order you called `SendPacket`, per
 channel, when the delivery mode says ordered. Sends from two threads to the same
-session interleave in whatever order they reach the queue — the queue preserves
+session interleave in whatever order they reach the queue. The queue preserves
 order, but "which came first" is decided by your threads, not by znet.
 
 If ordering between two messages matters, send them from the same thread.
@@ -94,8 +94,8 @@ callback.
 Debug builds check ZDT's thread rules at runtime: entering the transport's
 update, flush or receive path from two threads at once aborts with
 `two threads entered one ZDT thread domain at once`. These compile out entirely
-in release — the guard member itself is `#ifndef NDEBUG`, so object layout is
-unchanged.
+in release, since the guard member itself is `#ifndef NDEBUG`, so object layout
+is unchanged.
 
 If you are doing something unusual with threads, run your tests against a debug
 build of znet at least once.

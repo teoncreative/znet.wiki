@@ -27,7 +27,9 @@ void SampleServer(Server& server) {
 ```
 
 Groups that do not apply stay zeroed rather than holding garbage, so reading the
-wrong one is harmless — unlike a union, which would be undefined.
+wrong one is harmless, unlike a union, which would be undefined. A zero in
+`m.zdt` on a TCP session means "not that transport", not "nothing happened",
+which is what `m.transport` is there to disambiguate.
 
 ## Pull, not push
 
@@ -58,7 +60,7 @@ Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely, or set
 
 `send_failures` is the one to alert on. A nonzero and rising value means the
 application is producing faster than the link drains, and packets are being
-refused — silently, unless you are checking `SendPacket`'s return value.
+refused, silently, unless you are checking `SendPacket`'s return value.
 
 The gap between `message_bytes_sent` and `wire_bytes_sent` is the transport's
 overhead: framing, headers, retransmits.
@@ -102,12 +104,16 @@ cap means you are limited by the setting, not the network.
 **Is it congestion or corruption?** ZDT backs off on queueing delay, so read
 `srtt_us` against `rtt_min_us`: a smoothed estimate well above the minimum is a
 queue building somewhere on the path. Retransmits with `srtt_us` near
-`rtt_min_us` is loss without queueing — a lossy link rather than a full one.
+`rtt_min_us` is loss without queueing: a lossy link rather than a full one.
 
 **Am I dropping on the floor?** `inbound_dropped` means arrivals were discarded
 because the inbox filled, which means the session is not being serviced fast
 enough. Usually a handler doing too much work on the session's thread; see
 [Threading Model](Threading-Model).
+
+All of the above is ZDT. A TCP session populates `common` and `tcp` only, and
+has no window, no RTT estimate and no retransmit counters of its own, because
+the kernel owns all three.
 
 ## Server counters
 
@@ -116,7 +122,7 @@ enough. Usually a handler doing too much work on the session's thread; see
 | `connections_accepted` | Total ever accepted |
 | `connections_active` | Currently held |
 
-ZDT-only, listener scope — these exist because ZDT rejects connections before a
+ZDT-only, listener scope. These exist because ZDT rejects connections before a
 session exists, so they cannot live on one:
 
 | Counter | Meaning |

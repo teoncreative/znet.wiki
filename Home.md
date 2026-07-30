@@ -1,7 +1,7 @@
 A C++ networking library for applications that send structured messages: define
 a packet, register a serializer, send it. Encryption, compression and framing
-are handled underneath, and the same API runs over TCP or over ZDT, znet's
-reliable-UDP transport.
+are handled underneath, and the same API runs over ZDT, znet's reliable-UDP
+transport, or over TCP. ZDT is the default.
 
 It sits above asio and libuv rather than beside them. Those give you a socket
 and an event loop; znet gives you sessions, typed messages and an event
@@ -14,7 +14,8 @@ callback, and owns the threads that drive them.
 | [Getting Started](Getting-Started) | Build it, then a server and a client that talk to each other |
 | [Packets and Serialization](Packets-and-Serialization) | Defining messages and putting them on the wire |
 | [Events](Events) | The six events, and what you are expected to do in each |
-| [Choosing a Transport](Choosing-a-Transport) | TCP or ZDT, and ZDT's per-message delivery modes |
+| [Session State](Session-State) | Attaching your own per-connection object to a session |
+| [Choosing a Transport](Choosing-a-Transport) | ZDT or TCP, and ZDT's per-message delivery modes |
 | [Threading Model](Threading-Model) | Which thread calls your code, and what is safe to call back |
 
 ## Reference
@@ -24,6 +25,7 @@ callback, and owns the threads that drive them.
 | [Configuration Reference](Configuration-Reference) | Every option, what it bounds, and when to change it |
 | [Encryption and Compression](Encryption-and-Compression) | How both are negotiated, and who decides |
 | [Metrics](Metrics) | The counters, and reading them without lying to yourself |
+| [Extensions](Extensions) | Optional add-ons: smaller packets, automatic serialization, engine types on the wire |
 | [Peer-to-Peer](Peer-to-Peer) | Rendezvous and hole punching |
 
 ## Requirements
@@ -32,8 +34,10 @@ callback, and owns the threads that drive them.
   or `23` picks one. Raising it adds capability, never API: the same code
   compiles at every level.
 - **CMake 3.29+**
-- **OpenSSL** — found automatically if installed
-- **zstd** — bundled, or supply your own with `-DZNET_USE_EXTERNAL_ZSTD=ON`
+- **OpenSSL**, found automatically if installed
+- **zstd**, bundled, or supply your own with `-DZNET_USE_EXTERNAL_ZSTD=ON`
+- Nothing else. The [extensions](Extensions) carry their own dependencies and
+  skip themselves when one is missing, so none of them can break your build.
 
 Windows, Linux and macOS.
 

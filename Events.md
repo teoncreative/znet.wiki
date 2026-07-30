@@ -29,7 +29,8 @@ function, capturing `this`.
 
 `IncomingClientConnectedEvent` is where a session gets its codec and handler.
 It fires once the handshake is done, so encryption is already negotiated and the
-session can send immediately.
+session can send immediately. It is also where per-connection state of your own
+is attached; see [Session State](Session-State).
 
 A session that dies **before** becoming ready produces no
 `ServerClientDisconnectedEvent`, because it never produced a connected event
@@ -43,8 +44,8 @@ to keep your own bookkeeping balanced.
 | `ClientConnectedToServerEvent` | The handshake completed | `session()` |
 | `ClientDisconnectedFromServerEvent` | The session ended | `session()` |
 
-A connection attempt that never succeeds — refused, unreachable, or past
-`connection_timeout` — produces a disconnect event without a preceding connect
+A connection attempt that never succeeds, whether refused, unreachable, or past
+`connection_timeout`, produces a disconnect event without a preceding connect
 event. This is the one place the pairing does not hold, and it is how you detect
 a failed dial.
 
