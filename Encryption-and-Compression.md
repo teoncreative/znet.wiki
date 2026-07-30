@@ -1,5 +1,3 @@
-# Encryption and Compression
-
 Both are on by default, both are negotiated during the handshake, and both are
 decided by one side rather than agreed between them.
 

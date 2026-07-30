@@ -1,5 +1,3 @@
-# Threading Model
-
 znet owns its threads. You never start one, and your code runs on them rather
 than on the thread that created the server or client. This page is the contract.
 

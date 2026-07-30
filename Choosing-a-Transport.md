@@ -1,5 +1,3 @@
- # Choosing a Transport
-
 `ConnectionType::TCP` or `ConnectionType::ZDT`, set in the config and matching on
 both ends. Nothing above the session changes: same packets, same handlers, same
 events.

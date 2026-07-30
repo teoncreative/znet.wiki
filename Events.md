@@ -1,5 +1,3 @@
-# Events
-
 znet reports everything through one callback per object. You set it once, and
 dispatch inside it by type.
 

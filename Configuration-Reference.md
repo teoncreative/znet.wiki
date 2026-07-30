@@ -1,5 +1,3 @@
-# Configuration Reference
-
 Options are scoped the way Netty's are: `options` configure the thing you
 created, `child_options` configure each session a listener accepts. A client has
 no children, so its `options` **are** the session's.

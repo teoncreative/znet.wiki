@@ -1,5 +1,3 @@
-# Metrics
-
 Counters for a session and for a listener, grouped the way options are: what
 every transport has lives in `common`, and each transport gets its own group.
 

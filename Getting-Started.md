@@ -1,5 +1,3 @@
-# Getting Started
-
 ## Adding znet to your project
 
 As a submodule:

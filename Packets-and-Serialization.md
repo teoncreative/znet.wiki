@@ -1,5 +1,3 @@
-# Packets and Serialization
-
 A message is three pieces: a `Packet` subclass holding the data, a
 `PacketSerializer` that converts it to and from bytes, and a registration in a
 `Codec` that maps the id to the serializer.
