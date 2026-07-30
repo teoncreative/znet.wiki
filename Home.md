@@ -1,3 +1,5 @@
+# znet
+
 A C++ networking library for applications that send structured messages: define
 a packet, register a serializer, send it. Encryption, compression and framing
 are handled underneath, and the same API runs over TCP or over ZDT, znet's
