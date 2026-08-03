@@ -7,8 +7,8 @@ than on the thread that created the server or client. This page is the contract.
 
 | Thread | Runs |
 | --- | --- |
-| Loop | Drives the session: reads, dispatches your handlers, flushes |
-| Encoder | Serializes queued packets so encoding overlaps the flush |
+| Loop | Drives the session: reads, dispatches your handlers, flushes. Also encodes a shallow queue itself |
+| Encoder | Takes over encoding once the queue is deeper than one, so it overlaps the flush |
 
 **Server:** one acceptor plus a worker pool.
 
@@ -31,8 +31,14 @@ its handshake completes.
 | --- | --- |
 | Event callback | The thread that owns the session: a worker, the acceptor for a not-yet-promoted session, or the client's loop |
 | `OnPacket` handlers | The same |
-| `SerializeTyped` | Whichever thread encodes: the client's encoder, or a server worker |
+| `SerializeTyped` | Whichever thread encodes: a server worker, or on a client either its loop or its encoder |
 | `DeserializeTyped` | The session's owning thread |
+
+Which of the client's two threads encodes depends on queue depth: one queued
+packet is encoded on the loop, since waking the encoder to save a single
+serialize costs more than it saves, and anything deeper goes to the encoder.
+Only one thread encodes a given session at a time, so a serializer needs no
+lock, but it must not assume a fixed thread.
 
 ### What that means in practice
 
@@ -67,8 +73,12 @@ thread, which is what you get inside the connected event or inside an
 `OnPacket`. Calling them from elsewhere while the session is live races the
 thread that reads them.
 
-`metrics()` is a snapshot and safe to read from any thread. Values may be
-slightly stale; see [Metrics](Metrics).
+`metrics()` returns a copy, but the counters it copies are plain members written
+by the owning thread with no atomics, and it samples live transport state on the
+way past. Reading it from another thread is a data race: you get stale values
+rather than torn ones on the platforms znet targets, but a sanitizer will call
+it, correctly. Sample from the session's own thread, which is what a handler or
+a tick callback already gives you. See [Metrics](Metrics).
 
 ## Ordering
 

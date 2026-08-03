@@ -45,6 +45,10 @@ Values may be slightly stale, since the owning thread may be mid-update. For
 counters that does not matter. For the sampled gauges below it means an
 occasional reading that lags reality by a tick.
 
+The same choice means reading them from a thread other than the session's owner
+is a data race, however harmless the result looks. Sample from inside a handler
+or a tick callback; see [Threading Model](Threading-Model#what-you-may-call-and-from-where).
+
 Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely, or set
 `collect_metrics = false` per session to stop populating them.
 

@@ -95,15 +95,47 @@ realistic threat.
 If you need more:
 
 - **Authenticate at the application layer.** Send a token in your first packet
-  and check it before swapping in your real handler. This tells you who the peer
-  is, though it does not fix the MITM gap on its own, since an interceptor can
-  relay the token.
+  and check it before swapping in your real handler. On its own this tells you
+  who the peer claims to be and nothing more: an interceptor holds the session
+  key on the client's side, so it reads the token and replays it onward, and the
+  server accepts it as genuine. Bind it to the session to close that, below.
 - **For anything genuinely sensitive**, meaning credentials, payment data or
   personal information, run znet inside a transport that authenticates, or do
   not send it over znet.
 - **Validate what you deserialize anyway.** A packet that authenticates proves
   the sender held the session key, not that its contents make sense. A
   compromised or malicious peer is still a peer.
+
+### Binding a credential to the session
+
+`PeerSession::ExportKeyingMaterial(label, out, out_len)` derives bytes from the
+key exchange, over a transcript of both public keys. Both ends of a session get
+the same bytes for the same label, nobody else can compute them, and every
+session gets different ones.
+
+That last property is what a bearer token lacks. An interceptor runs two separate
+exchanges, one with each end, so it holds two different exported values and
+cannot make a proof built on one satisfy the other. A credential that covers the
+export is worthless on any session but the one it was made for.
+
+The shape this is for, with the token format and the service left to you:
+
+1. An authentication service issues the client a short-lived token naming a
+   client public key, signed by the service.
+2. The client calls `ExportKeyingMaterial` and signs the result with the matching
+   private key.
+3. The server verifies the token against the service's public key, which is all
+   it needs to hold, then verifies the signature against its own export of the
+   same label.
+
+A MITM can still present *itself* as a server to a client, since nothing
+authenticates the server. What this stops is impersonating a player to a server
+without holding that player's key, which is the usual reason to want it.
+
+Never send the exported value. It is a shared secret, and a listener who learns
+it can produce whatever proof was built on it. Pick a label unique to your
+protocol and put a version in it, so the scheme can change later. The call
+returns false on an unencrypted or not-yet-ready session.
 
 ## Compression
 
