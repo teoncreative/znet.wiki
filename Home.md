@@ -13,7 +13,7 @@ callback, and owns the threads that drive them.
 | --- | --- |
 | [Getting Started](Getting-Started) | Build it, then a server and a client that talk to each other |
 | [Packets and Serialization](Packets-and-Serialization) | Defining messages and putting them on the wire |
-| [Events](Events) | The six events, and what you are expected to do in each |
+| [Events](Events) | Every event, and what you are expected to do in each |
 | [Session State](Session-State) | Attaching your own per-connection object to a session |
 | [Choosing a Transport](Choosing-a-Transport) | ZDT or TCP, and ZDT's per-message delivery modes |
 | [Threading Model](Threading-Model) | Which thread calls your code, and what is safe to call back |

@@ -60,6 +60,7 @@ Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely, or set
 | `message_bytes_sent` / `message_bytes_received` | After encode, before transport framing |
 | `wire_bytes_sent` / `wire_bytes_received` | Including transport framing |
 | `send_failures` | `SendPacket` refused, e.g. the queue was full |
+| `invalid_frames` | Inbound frames that failed to decode. See `max_invalid_frames` in [Configuration Reference](Configuration-Reference) |
 | `outbound_queued` | Current queue depth. **Sampled**, not accumulated |
 
 `send_failures` is the one to alert on. A nonzero and rising value means the
@@ -82,6 +83,7 @@ overhead: framing, headers, retransmits.
 | --- | --- |
 | `datagrams_sent` / `datagrams_received` | UDP datagrams, not messages |
 | `retransmits` | Reliable datagrams sent again |
+| `tail_probes` | Resends fired because acks went silent, before any NAK or timeout could. A lost burst tail cannot be NAKed, so the probe breaks that stall |
 | `naks_sent` / `naks_received` | Gaps reported to the peer, and by the peer |
 | `duplicates_dropped` | Deduped by the receiver |
 | `inbound_dropped` | Inbox was full, arrivals discarded |
@@ -136,6 +138,7 @@ session exists, so they cannot live on one:
 | `cookies_rejected` | Failed the return-routability check |
 | `rate_limited` | Per-source handshake cap hit |
 | `datagrams_unroutable` | Online datagram from an unknown peer |
+| `admission_rejected` | Dropped by the allow/deny lists or the attempt throttle. See [Configuration Reference](Configuration-Reference#admission-rules) |
 
 `cookies_rejected` and `rate_limited` rising together is the signature of a
 spoofed-source flood being turned away, which is what those mechanisms are for.

@@ -112,7 +112,7 @@ message.
 
 Every length in a message is chosen by whoever sent it. A string, vector, map or
 array read is refused when the count it claims is larger than the bytes left in
-the frame could possibly back — one element costs at least one byte, so a short
+the frame could possibly back. One element costs at least one byte, so a short
 packet asking for four billion of them is cheap to reject, and the error is
 `ReadOutOfBounds`. Nothing configures this and nothing turns it off.
 

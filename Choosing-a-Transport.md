@@ -21,7 +21,9 @@ void PickTransport() {
 **Keep ZDT** unless you have a specific reason not to. It is faster under loss,
 it does not head-of-line block, and it can send unreliably when that is the
 right choice. TCP is there for environments that only pass TCP, and for peers
-you do not control.
+you do not control. The TCP backend also serves Unix domain sockets (a
+`unix:/path` address, POSIX only), where the loss ZDT exists to handle cannot
+happen; see [Configuration Reference](Configuration-Reference).
 
 ## What actually differs
 
@@ -153,6 +155,11 @@ Channels exist to keep unrelated traffic from blocking each other. A file
 transfer on channel 1 and chat on channel 2 will not stall one another even when
 both are reliable and ordered. Splitting traffic that is already unordered buys
 nothing.
+
+The separation holds on the send side too: each channel queues on its own lane,
+and the transport serves the lanes round-robin. A bulk transfer that has filled
+the congestion window delays its own channel, not the message you queued after
+it on another one.
 
 Channels are a ZDT concept. On TCP there is one stream and `ChannelKey` is
 ignored, so traffic you separated by channel shares a single ordered pipe again.

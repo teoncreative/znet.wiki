@@ -42,17 +42,19 @@ to keep your own bookkeeping balanced.
 | Event | When | Accessors |
 | --- | --- | --- |
 | `ClientConnectedToServerEvent` | The handshake completed | `session()` |
-| `ClientDisconnectedFromServerEvent` | The session ended | `session()` |
+| `ClientDisconnectedFromServerEvent` | The session ended, after having connected | `session()` |
+| `ClientConnectionFailedEvent` | The dial or its handshake failed; no session ever became ready | `session()` |
 
-A connection attempt that never succeeds, whether refused, unreachable, or past
-`connection_timeout`, produces a disconnect event without a preceding connect
-event. This is the one place the pairing does not hold, and it is how you detect
-a failed dial.
+The pairing holds on the client too: a disconnect event only ever follows a
+connect event. A dial that never succeeds, whether the handshake was refused,
+died, or ran past `connection_timeout`, fires `ClientConnectionFailedEvent`
+instead. Errors the socket reports immediately (an unreachable host, a refused
+port) surface synchronously as `Connect()`'s return value, before any event.
 
 ## P2P events
 
 Covered in [Peer-to-Peer](Peer-to-Peer): `PeerLocatorReadyEvent`,
-`PeerConnectedEvent`, `PeerLocatorCloseEvent`.
+`PeerConnectedEvent`, `PeerLocatorFailedEvent`, `PeerLocatorCloseEvent`.
 
 ## Which thread calls you
 

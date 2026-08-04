@@ -26,7 +26,7 @@ void ConfigureClient() {
   // a client has no children, so its options are the session's
   ClientConfig config{"127.0.0.1", 25000, std::chrono::seconds(10)};
   config.options.common.idle_timeout = std::chrono::seconds(30);
-  config.options.zdt.keepalive_interval = std::chrono::milliseconds(500);
+  config.options.common.keepalive_interval = std::chrono::milliseconds(500);
 }
 ```
 
@@ -48,18 +48,41 @@ time, so unset fields simply keep their defaults.
 | `options` | Listener scope on a server; session scope on a client |
 | `child_options` | Server only: applied to each accepted session |
 
+The address string also accepts a Unix domain socket path, spelled
+`unix:/run/app.sock`. That requires `ConnectionType::TCP` (it is the stream
+backend; ZDT refuses paths), the port is ignored, and it is POSIX only. The
+server takes over a stale socket file on bind and unlinks it on close.
+
 ## CommonOptions
 
 Applies to any session, whatever the transport.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `idle_timeout` | 10 s | Drop a session silent this long. Zero disables. TCP leaves this to the OS unless its transport implements one |
+| `idle_timeout` | 10 s | Drop a session that has heard nothing this long. Both transports implement it. Zero disables |
+| `keepalive_interval` | 1000 ms | Ping a connection with nothing else to send, keeping it inside the peer's `idle_timeout`. Transport-internal; never reaches the application. Zero disables |
 | `collect_metrics` | `true` | Ignored unless built with `ZNET_ENABLE_METRICS` |
 | `encryption` | `true` | Read only on the accepting side. See [Encryption and Compression](Encryption-and-Compression) |
 | `compression` | `Default` | Resolved at session start to whatever the build supports |
 | `compression_threshold` | 128 B | Below this, messages go uncompressed |
 | `send_queue_capacity` | 512 | Packets a session holds for its worker to encode |
+| `dump_on_decode_failure` | `false` | Log a hex dump of a payload whose frame fails to decode, capped at 512 bytes |
+| `max_invalid_frames` | 16 | Close a session once this many of its frames failed to decode. Zero disables |
+
+### max_invalid_frames
+
+A frame that fails to decode costs the rest of its buffer, since the framing
+after it cannot be trusted. This threshold is what stops a peer from making
+that a free, repeatable attack. It counts over the session's whole life:
+unreadable headers, declared lengths the buffer cannot back, serializers
+refusing a frame or reading past their frame. Unknown packet ids are not
+counted, since they skip cleanly and can be honest version skew. The count is
+visible as `invalid_frames` in [Metrics](Metrics) and via
+`session->invalid_frames()`.
+
+`dump_on_decode_failure` logs the evidence when one happens: the offset of the
+failing frame and the payload bytes. Off by default because payloads are user
+data and this puts them in the log.
 
 ### send_queue_capacity
 
@@ -97,8 +120,6 @@ default. Ignored on a TCP session.
 | `rto_min` | 100 ms | Floor on the retransmit timeout, however low the measured RTT |
 | `rto_max` | 2000 ms | Ceiling, including backoff |
 | `max_retries` | 10 | Retransmits of one message before the connection is closed |
-| `keepalive_interval` | 1000 ms | How often to ping an otherwise idle connection |
-| `idle_timeout` | 10 s | Close a connection that has heard nothing this long |
 
 Lowering `rto_min` recovers from loss faster on a LAN. On the open internet it
 causes retransmits of packets that were merely late, which costs bandwidth and
@@ -189,9 +210,34 @@ Listener scope: things that exist before any session does.
 | Option | Default | Notes |
 | --- | --- | --- |
 | `backlog` | 0 | Pending-connection backlog. Zero uses `SOMAXCONN`. TCP only |
-| `max_connections` | 0 | Cap on accepted connections. Zero means unlimited |
+| `max_connections` | 0 | Cap on concurrent sessions, refused at accept. Zero means unlimited |
 | `reuse_address` | `true` | `SO_REUSEADDR` on the listening socket |
+| `allowlist` | empty | Sources allowed to connect, as `CIDRBlock`s. Empty admits everyone the denylist does not refuse |
+| `denylist` | empty | Sources always refused. Wins over the allowlist |
+| `max_attempts_per_source` | 0 | Connection attempts one source IP may make per `attempt_window`. Zero disables |
+| `attempt_window` | 10 s | The window the attempt count runs over |
 
 Note that `ZDTOptions::max_connections` and `ServerOptions::max_connections` are
 different settings: the ZDT one is enforced by the transport before a session
 exists, the listener one by the server.
+
+### Admission rules
+
+The lists and the throttle are checked when a connection arrives: at accept on
+TCP, at first contact on ZDT, where refusal is a silent drop so an excluded
+source learns nothing. Rules are `CIDRBlock`s:
+
+```cpp
+config.options.denylist.push_back(znet::CIDRBlock::Parse("203.0.113.0/24"));
+config.options.allowlist.push_back(znet::CIDRBlock::Parse("10.0.0.0/8"));
+config.options.max_attempts_per_source = 10;
+```
+
+A bare host parses as its /32 (or /128). IPv4 rules also match IPv4-mapped
+IPv6 sources, which is what a v4 client looks like to a dual-stack listener.
+Invalid blocks are dropped with an error at server construction, not enforced
+half-parsed. Unix socket listeners have no source address and bypass all of
+it; the socket file's permissions are their gate. On ZDT the attempt throttle
+counts every handshake-opening datagram, including retransmits of a lost one,
+so leave slack above the honest rate. Refusals show up as the
+`admission_rejected` counter in [Metrics](Metrics).
