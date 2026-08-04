@@ -16,7 +16,6 @@ void ConfigureServer() {
   config.child_options.common.compression = CompressionType::Zstandard;
   config.child_options.common.compression_threshold = 128;
   config.child_options.common.send_queue_capacity = 1024;
-  config.child_options.tcp.no_delay = true;
   config.child_options.zdt.max_datagrams_in_flight = 256;
   config.child_options.zdt.rto_min = std::chrono::milliseconds(50);
   config.child_options.zdt.mtu_ladder.Set({1492, 1200, 576});
@@ -61,7 +60,6 @@ Applies to any session, whatever the transport.
 | --- | --- | --- |
 | `idle_timeout` | 10 s | Drop a session that has heard nothing this long. Both transports implement it. Zero disables |
 | `keepalive_interval` | 1000 ms | Ping a connection with nothing else to send, keeping it inside the peer's `idle_timeout`. Transport-internal; never reaches the application. Zero disables |
-| `collect_metrics` | `true` | Ignored unless built with `ZNET_ENABLE_METRICS` |
 | `encryption` | `true` | Read only on the accepting side. See [Encryption and Compression](Encryption-and-Compression) |
 | `compression` | `Default` | Resolved at session start to whatever the build supports |
 | `compression_threshold` | 128 B | Below this, messages go uncompressed |
@@ -86,7 +84,7 @@ data and this puts them in the log.
 
 ### send_queue_capacity
 
-This is the backpressure knob. `SendPacket` returns `false` once the queue is
+This is the backpressure knob. `SendPacket` returns `Result::QueueFull` once the queue is
 full, which is how an application learns it is outrunning the link. A refusal
 loses nothing, since you still hold the packet.
 
@@ -95,18 +93,6 @@ rounded up to a power of two, with no per-message allocation afterwards. Size it
 to the largest burst worth absorbing between two of the worker's ticks, not to
 the total you ever expect to send. A transport queues further messages behind its
 own congestion window, so this is not the whole picture.
-
-## TCPOptions
-
-Read only when `connection_type` is `ConnectionType::TCP`. Ignored on a ZDT
-session.
-
-| Option | Default | Notes |
-| --- | --- | --- |
-| `no_delay` | `true` | Disables Nagle. Leave it on unless you are bulk-transferring |
-| `reuse_address` | `true` | `SO_REUSEADDR`, so a restart can rebind a port in `TIME_WAIT` |
-| `send_buffer_size` | 0 | Socket send buffer. Zero keeps the OS default |
-| `receive_buffer_size` | 0 | Socket receive buffer. Zero keeps the OS default |
 
 ## ZDTOptions
 
@@ -130,7 +116,7 @@ can push the congestion controller down.
 | Option | Default | Notes |
 | --- | --- | --- |
 | `max_datagrams_in_flight` | 512 | Ceiling on the congestion window, in datagrams |
-| `cwnd` | 4096 | Reliable messages allowed in flight. A memory bound, not congestion control |
+| `max_messages_in_flight` | 4096 | Reliable messages allowed in flight. A memory bound, not congestion control |
 
 `max_datagrams_in_flight` is a **bound, not the window**. ZDT slow-starts from
 10 datagrams and backs off on queueing delay rather than on loss; this caps how
@@ -139,7 +125,7 @@ as much as a full one. Bytes in flight are roughly this times the MTU per round
 trip, which is what governs throughput on a long link.
 
 The two are separate because coalescing puts many messages in one datagram.
-Holding `cwnd` near `max_datagrams_in_flight` would throttle small messages far
+Holding `max_messages_in_flight` near `max_datagrams_in_flight` would throttle small messages far
 below what the window actually allows.
 
 ### Handshake and MTU
@@ -158,7 +144,6 @@ The settled MTU determines the largest message the connection can carry. See
 | Option | Default | Notes |
 | --- | --- | --- |
 | `cookie_secret_rotation` | 120 s | How often the server rotates its return-routability secret |
-| `max_half_open` | 1024 | Concurrent half-open handshakes a server tracks |
 | `max_connections` | 4096 | Established connections a server holds |
 | `per_source_handshake_rate` | 20/s | Handshake messages accepted per source address |
 | `reassembly_timeout` | 5 s | Discard a partial message after this |

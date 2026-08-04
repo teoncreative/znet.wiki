@@ -9,8 +9,8 @@ void SampleSession(PeerSession& session) {
   uint64_t sent = m.common.messages_sent;
   uint64_t refused = m.common.send_failures;  // queue was full
 
-  // `transport` says which per-transport group carries real values
-  if (m.transport == ConnectionType::ZDT) {
+  // `connection_type` says which per-transport group carries real values
+  if (m.connection_type == ConnectionType::ZDT) {
     uint32_t rtt_us = m.zdt.srtt_us;
     uint32_t window = m.zdt.cwnd;  // far below the cap means congestion control
     uint64_t retransmits = m.zdt.retransmits;
@@ -29,7 +29,7 @@ void SampleServer(Server& server) {
 Groups that do not apply stay zeroed rather than holding garbage, so reading the
 wrong one is harmless, unlike a union, which would be undefined. A zero in
 `m.zdt` on a TCP session means "not that transport", not "nothing happened",
-which is what `m.transport` is there to disambiguate.
+which is what `m.connection_type` is there to disambiguate.
 
 ## Pull, not push
 
@@ -49,8 +49,7 @@ The same choice means reading them from a thread other than the session's owner
 is a data race, however harmless the result looks. Sample from inside a handler
 or a tick callback; see [Threading Model](Threading-Model#what-you-may-call-and-from-where).
 
-Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely, or set
-`collect_metrics = false` per session to stop populating them.
+Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely.
 
 ## Common counters
 

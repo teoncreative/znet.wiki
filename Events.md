@@ -6,7 +6,7 @@ void OnEvent(Event& event) {
   EventDispatcher dispatcher{event};
   dispatcher.Dispatch<IncomingClientConnectedEvent>(
       ZNET_BIND_GLOBAL_FN(OnClientConnected));
-  dispatcher.Dispatch<ServerClientDisconnectedEvent>(
+  dispatcher.Dispatch<IncomingClientDisconnectedEvent>(
       ZNET_BIND_GLOBAL_FN(OnClientDisconnected));
 }
 ```
@@ -24,7 +24,7 @@ function, capturing `this`.
 | --- | --- | --- |
 | `ServerStartupEvent` | The listener is up, before any connection | `server()` |
 | `IncomingClientConnectedEvent` | A session finished its handshake and is ready | `session()` |
-| `ServerClientDisconnectedEvent` | A session ended | `session()` |
+| `IncomingClientDisconnectedEvent` | A session ended | `session()` |
 | `ServerShutdownEvent` | The listener is closing, before sessions are torn down | `server()` |
 
 `IncomingClientConnectedEvent` is where a session gets its codec and handler.
@@ -33,7 +33,7 @@ session can send immediately. It is also where per-connection state of your own
 is attached; see [Session State](Session-State).
 
 A session that dies **before** becoming ready produces no
-`ServerClientDisconnectedEvent`, because it never produced a connected event
+`IncomingClientDisconnectedEvent`, because it never produced a connected event
 either. Events come in pairs, so you do not have to track half-open connections
 to keep your own bookkeeping balanced.
 

@@ -173,7 +173,7 @@ construct it with a `Config`, call `Start()`, and read `bind_address()` back
 if you bound port 0. The shipped binary is a thin wrapper over it.
 
 A public broker is a spam target, so it defends itself on two levels.
-`Config::server_options` is a full `ServerOptions`, meaning the listener-level
+`Config::options` is a full `ServerOptions`, meaning the listener-level
 protections apply: allow/deny lists, the per-source connection throttle and
 `max_connections` (which the server now enforces for TCP listeners). On top of
 that, `Config::max_requests_per_window` (default 30 per 10 s) bounds the

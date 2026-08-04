@@ -1,6 +1,6 @@
 A server needs somewhere to keep "who is this connection". znet's answer is the
 session itself: `SetUserPointer` hangs an object of your own off a
-`PeerSession`, and `user_ptr_typed<T>()` gets it back.
+`PeerSession`, and `user_pointer<T>()` gets it back.
 
 ```cpp
 struct ClientState {
@@ -20,7 +20,7 @@ bool OnClientConnected(IncomingClientConnectedEvent& event) {
 }
 
 void MyHandler::OnPacket(std::shared_ptr<MessagePacket> packet) {
-  std::shared_ptr<ClientState> state = session_->user_ptr_typed<ClientState>();
+  std::shared_ptr<ClientState> state = session_->user_pointer<ClientState>();
   if (!state) {
     return;
   }
@@ -47,9 +47,9 @@ If you also keep a server-wide registry so you can walk every client, that
 registry holds its own reference and does need clearing on disconnect:
 
 ```cpp
-bool OnClientDisconnected(ServerClientDisconnectedEvent& event) {
+bool OnClientDisconnected(IncomingClientDisconnectedEvent& event) {
   std::shared_ptr<ClientState> state =
-      event.session()->user_ptr_typed<ClientState>();
+      event.session()->user_pointer<ClientState>();
   if (!state) {
     return false;
   }
@@ -69,7 +69,7 @@ there is fine. See [Events](Events) for which events pair with which.
 
 ## The cast is unchecked
 
-`user_ptr_typed<T>()` is a `static_pointer_cast` through a `shared_ptr<void>`.
+`user_pointer<T>()` is a `static_pointer_cast` through a `shared_ptr<void>`.
 znet stores no type tag, so **asking for the wrong `T` is undefined behavior,
 not an error you can catch.** Nothing throws, nothing returns null, and the
 wrong type is simply believed.
@@ -79,7 +79,7 @@ genuinely needs to change shape, store a common base and discriminate on a field
 of your own rather than trying two different `T`s and seeing which works, since
 neither will fail.
 
-`user_ptr_typed<T>()` returns null in exactly one case: nothing was ever set.
+`user_pointer<T>()` returns null in exactly one case: nothing was ever set.
 That is the only failure worth branching on, and it is worth branching on,
 because it is what a missed `SetUserPointer` looks like.
 
