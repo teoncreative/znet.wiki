@@ -41,7 +41,7 @@ time, so unset fields simply keep their defaults.
 
 | Field | Notes |
 | --- | --- |
-| `server_ip` / `server_port` | Where to connect (client) or bind (server) |
+| `server_address` / `server_port` | Where to connect (client) or bind (server) |
 | `connection_timeout` | Give up on a connection attempt after this. Zero waits forever |
 | `connection_type` | `ConnectionType::ZDT` (the default) or `ConnectionType::TCP` |
 | `options` | Listener scope on a server; session scope on a client |
