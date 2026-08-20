@@ -23,7 +23,15 @@ it does not head-of-line block, and it can send unreliably when that is the
 right choice. TCP is there for environments that only pass TCP, and for peers
 you do not control. The TCP backend also serves Unix domain sockets (a
 `unix:/path` address, POSIX only), where the loss ZDT exists to handle cannot
-happen; see [Configuration Reference](Configuration-Reference).
+happen; see [Configuration Reference](Configuration-Reference). ZDT refuses a
+`unix:` address outright.
+
+One thing only ZDT can do is a peer-to-peer mesh. `p2p::Host`, and the
+`MeshLocator` built over it, are ZDT only: a NAT hands out one mapping per
+socket, so every peer has to be punched from the same one, which TCP would need
+a simultaneous open per peer for. The one-shot two-player path, `PeerLocator`
+and `p2p::PunchSync`, is the only one that can punch TCP. See
+[Peer-to-Peer](Peer-to-Peer).
 
 ## What actually differs
 
@@ -33,7 +41,7 @@ happen; see [Configuration Reference](Configuration-Reference).
 | Delivery | Per-message, four combinations | Reliable, ordered, always |
 | Head-of-line blocking | Only within a channel, and only if ordered | Yes, one stream |
 | Channels | 256 | No |
-| Max message size | ~366 KiB at a 1492 MTU (see below) | 4,039 bytes |
+| Max message size | ~359 KiB on a 1492-byte link MTU (see below) | 4,045 bytes |
 | Congestion control | znet, delay-based | Kernel, loss-based |
 | MTU | Probed during the handshake | Not your problem |
 | Handshake | Cookie exchange, then znet's key exchange | Kernel plus znet's key exchange |
@@ -172,23 +180,36 @@ per channel, so a stalled channel is never aged out by a busy one. See
 
 Both transports cap a single message, and both refuse rather than truncate.
 
-**TCP** frames inside a fixed buffer of `ZNET_MAX_BUFFER_SIZE` (4096) bytes, so
-a message must fit in that minus the frame header: **4,039 bytes**. `Send()`
-logs an error and returns false above it. This is why the benchmark tables show
+**TCP** frames inside a fixed buffer of `ZNET_MAX_BUFFER_SIZE` (4096) bytes, and
+refuses a frame whose two-byte length prefix plus body reaches that minus a
+48-byte header allowance. One encoded message therefore tops out at **4,045
+bytes**. That figure is what leaves the pipeline, so the codec header, the
+compression type byte and, on an encrypted session, 25 bytes of encryption
+header and tag come out of it: roughly 4,014 bytes of serialized packet by
+default, or 4,038 with encryption off. This is why the benchmark tables show
 TCP as unsupported at an 8 KiB payload.
 
-**ZDT** fragments, so the limit is 255 fragments of `MTU - 22` bytes each:
+**ZDT** fragments, so the limit is 255 fragments of `MTU - 22` bytes each. `MTU`
+here is the UDP payload the handshake settled on, not the ladder rung: the
+rungs are link MTUs, and the IP and UDP headers come off first, 28 bytes on
+IPv4 and 48 on IPv6.
 
-| MTU | Per fragment | Largest message |
+| Link MTU | Per fragment (IPv4) | Largest message |
 | ---: | ---: | ---: |
-| 1492 | 1470 B | ~366 KiB |
-| 1200 | 1178 B | ~293 KiB |
-| 576 | 554 B | ~138 KiB |
+| 1492 | 1442 B | ~359 KiB |
+| 1200 | 1150 B | ~286 KiB |
+| 576 | 526 B | ~131 KiB |
+
+On IPv6 each fragment is 20 bytes smaller, and the ceilings shrink with it.
 
 Above that the message is dropped with an error naming the size and the fragment
 count it would have needed. Since the MTU is whatever the handshake settled on,
 a message near the ceiling can succeed on one connection and fail on another.
 Keep large payloads well under it, or chunk them yourself.
+
+Neither refusal reaches the caller. `SendPacket()` has already returned
+`Result::Success` by the time a message is encoded, so an oversized one is
+logged and dropped where the transport meets it.
 
 `max_reassembly_bytes` (16 MiB) is a separate, connection-wide bound on
 partially reassembled messages held at once, not a per-message limit.

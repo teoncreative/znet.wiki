@@ -12,7 +12,8 @@ bool OnClientConnected(IncomingClientConnectedEvent& event) {
   PeerSession& session = *event.session();
   session.SetCodec(g_codec);
 
-  // attach before the handler, so no packet can arrive and find it missing
+  // nothing dispatches on the session until this event returns, so the order
+  // of the three calls here is free
   session.SetUserPointer(std::make_shared<ClientState>());
 
   session.SetHandler(std::make_shared<MyHandler>(event.session()));
@@ -42,6 +43,15 @@ state goes with it. There is nothing to free in the disconnect handler.
 `SetUserPointer` replaces whatever was there before, which drops the old
 reference. Calling it twice is not an error, but the first object is gone unless
 you kept it.
+
+Do not store a `shared_ptr` back to the session inside the state. The session
+holds the state for its whole life and nothing releases it early, so the two
+would keep each other alive and neither would ever be destroyed. znet releases a
+session's *handler* to break exactly that cycle, but it never touches the user
+pointer; see
+[Packets and Serialization](Packets-and-Serialization#handlers-hold-their-session).
+Keep a raw `PeerSession*` or the session id instead, or take the session as an
+argument where the state needs it.
 
 If you also keep a server-wide registry so you can walk every client, that
 registry holds its own reference and does need clearing on disconnect:
@@ -88,8 +98,10 @@ because it is what a missed `SetUserPointer` looks like.
 Two different rules, and confusing them is the usual bug.
 
 **The state behind the pointer needs no lock.** One session never runs two
-callbacks at once, so its own state has exactly one thread touching it.
-Incrementing a counter there is safe without an atomic.
+callbacks at once, so nothing else is inside its state while your callback runs,
+and incrementing a counter there is safe without an atomic. A server session
+does change threads once, from the acceptor to its worker, but the two never
+overlap.
 
 **A registry across sessions does.** Different sessions run on different
 workers, so a `vector` or `map` of every client is touched concurrently and

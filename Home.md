@@ -7,6 +7,24 @@ It sits above asio and libuv rather than beside them. Those give you a socket
 and an event loop; znet gives you sessions, typed messages and an event
 callback, and owns the threads that drive them.
 
+## What is in it
+
+- Typed packets: derive from `Packet`, register a serializer, and a handler
+  receives them already decoded.
+- AES-256-GCM and zstd, both negotiated during the handshake and both on by
+  default.
+- Two transports: ZDT, with 256 channels and per-message reliability and
+  ordering, and TCP, which also carries Unix domain sockets on POSIX.
+- Admission control on a listener: CIDR allowlists and denylists, a per-source
+  attempt rate, and a connection cap.
+- Keepalives and an idle timeout on both transports.
+- Per-session and per-server counters, compiled out entirely at
+  `-DZNET_ENABLE_METRICS=OFF`.
+- NAT traversal: a rendezvous server, hole punching, and one shared socket for
+  a mesh.
+- Protocol version negotiation on the ZDT handshake, refusing a mismatch rather
+  than guessing.
+
 ## Where to start
 
 | | |
@@ -37,7 +55,8 @@ callback, and owns the threads that drive them.
 - **OpenSSL**, found automatically if installed
 - **zstd**, bundled, or supply your own with `-DZNET_USE_EXTERNAL_ZSTD=ON`
 - Nothing else. The [extensions](Extensions) carry their own dependencies and
-  skip themselves when one is missing, so none of them can break your build.
+  skip themselves when one is missing, or when the tree is below the standard
+  they need, so none of them can break your build.
 
 Windows, Linux and macOS.
 

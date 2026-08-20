@@ -12,8 +12,10 @@ void OnEvent(Event& event) {
 ```
 
 Each `Dispatch<T>` runs its function only if the event is a `T`. Handlers return
-`bool`: `true` marks the event handled, `false` leaves it for anything after it.
-`false` is the usual answer.
+`bool`, which is ORed into `event.handled()`. Dispatch is by type alone, so
+returning `true` does not stop the `Dispatch` calls after it, and nothing inside
+znet reads the flag. `false` is the usual answer; `true` is only worth
+returning if your own code reads `handled()` afterwards.
 
 `ZNET_BIND_GLOBAL_FN` wraps a free function; `ZNET_BIND_FN` wraps a member
 function, capturing `this`.
@@ -23,19 +25,26 @@ function, capturing `this`.
 | Event | When | Accessors |
 | --- | --- | --- |
 | `ServerStartupEvent` | The listener is up, before any connection | `server()` |
-| `IncomingClientConnectedEvent` | A session finished its handshake and is ready | `session()` |
-| `IncomingClientDisconnectedEvent` | A session ended | `session()` |
+| `IncomingClientConnectedEvent` | A session finished its handshake and is ready, just before a worker takes it over | `session()` |
+| `IncomingClientDisconnectedEvent` | A session that had become ready ended | `session()` |
 | `ServerShutdownEvent` | The listener is closing, before sessions are torn down | `server()` |
 
 `IncomingClientConnectedEvent` is where a session gets its codec and handler.
 It fires once the handshake is done, so encryption is already negotiated and the
-session can send immediately. It is also where per-connection state of your own
-is attached; see [Session State](Session-State).
+session can send immediately. The acceptor fires it before handing the session
+to a worker, so nothing is dispatching on the session while you install them. It
+is also where per-connection state of your own is attached; see
+[Session State](Session-State).
 
 A session that dies **before** becoming ready produces no
 `IncomingClientDisconnectedEvent`, because it never produced a connected event
 either. Events come in pairs, so you do not have to track half-open connections
 to keep your own bookkeeping balanced.
+
+Shutdown is the one exception: sessions still open when the server stops are
+closed without a disconnect event, so `ServerShutdownEvent` is the last thing
+you hear. Do that bookkeeping there rather than expecting a final round of
+disconnects.
 
 ## Client events
 
@@ -43,25 +52,42 @@ to keep your own bookkeeping balanced.
 | --- | --- | --- |
 | `ClientConnectedToServerEvent` | The handshake completed | `session()` |
 | `ClientDisconnectedFromServerEvent` | The session ended, after having connected | `session()` |
-| `ClientConnectionFailedEvent` | The dial or its handshake failed; no session ever became ready | `session()` |
+| `ClientConnectionFailedEvent` | The session existed but died before it was ready | `session()` |
 
 The pairing holds on the client too: a disconnect event only ever follows a
-connect event. A dial that never succeeds, whether the handshake was refused,
-died, or ran past `connection_timeout`, fires `ClientConnectionFailedEvent`
-instead. Errors the socket reports immediately (an unreachable host, a refused
-port) surface synchronously as `Connect()`'s return value, before any event.
+connect event, and a deliberate `Disconnect()` on a ready session still produces
+one. A session that dies or runs past `connection_timeout` while still
+handshaking fires `ClientConnectionFailedEvent` instead.
+
+Everything that fails before a session exists is `Connect()`'s return value
+rather than an event: TCP connects synchronously, so a refused port or an
+unreachable host comes straight back, and ZDT runs its cookie exchange and MTU
+probe inside `Connect()` too, so a server that never answers, is full, or speaks
+another protocol version fails there. Calling `Disconnect()` yourself before the
+session is ready counts as a failure and fires the event too. Destroying the
+client instead races its stop request against the loop, so the event may or may
+not arrive; do not depend on it during teardown.
 
 ## P2P events
 
 Covered in [Peer-to-Peer](Peer-to-Peer): `PeerLocatorReadyEvent`,
 `PeerConnectedEvent`, `PeerLocatorFailedEvent`, `PeerLocatorCloseEvent`.
 
+`p2p::Host`, the shared socket a mesh punches from, is the exception: it reports
+each punch through the `PunchCallback` passed to `StartPunch` rather than
+through an event. It runs on the host's own thread, and only once the punched
+session has finished its handshake, so setting a codec and handler inside it is
+the same pattern as a connected event. `MeshLocator` is what turns that callback
+into `PeerConnectedEvent`.
+
 ## Which thread calls you
 
 The callback does **not** run on the thread that created the server or client.
 
-- Server: the worker that owns that session, or the acceptor thread for a
-  session not yet promoted
+- Server: the acceptor thread for `ServerStartupEvent`, `ServerShutdownEvent`
+  and `IncomingClientConnectedEvent`, since a session is still the acceptor's
+  when it becomes ready; the worker that owns the session for
+  `IncomingClientDisconnectedEvent`
 - Client: the client's loop thread
 
 So anything your handler touches is shared state, and needs its own
@@ -76,7 +102,9 @@ the same dispatcher:
 class MatchStartedEvent : public Event {
  public:
   ZNET_EVENT_CLASS_TYPE(MatchStartedEvent)
-  ZNET_EVENT_CLASS_CATEGORY(EventCategoryUser)
+  // categories are bit flags and znet defines three, EventCategoryServer,
+  // EventCategoryClient and EventCategoryP2P, so start your own above them
+  ZNET_EVENT_CLASS_CATEGORY(1 << 3)
 };
 ```
 

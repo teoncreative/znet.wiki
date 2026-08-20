@@ -16,9 +16,9 @@ says.
 
 | | Dependency | |
 | --- | --- | --- |
-| [quantize](https://github.com/irrld/znet/tree/main/extensions/quantize) | none | The compression arithmetic on plain scalars: fixed point, half floats, smallest-three quaternions, octahedral normals. Everything below that compresses a value delegates here, so they all agree bit for bit |
-| [bitpack](https://github.com/irrld/znet/tree/main/extensions/bitpack) | `quantize` | Sub-byte fields in a `Buffer`. A bool costs 1 bit instead of 8; a value bounded by 200 costs 8 instead of 16. Ranged ints and floats work out their own width |
-| [delta](https://github.com/irrld/znet/tree/main/extensions/delta) | `bitpack` | Send only what changed since a baseline the peer acknowledged. Snapshot history, wrap-safe sequence numbers, one flag bit per unchanged field |
+| [quantize](https://github.com/teoncreative/znet/tree/main/extensions/quantize) | none | The compression arithmetic on plain scalars: fixed point, half floats, smallest-three quaternions, octahedral normals. Everything below that compresses a value delegates here, so they all agree bit for bit |
+| [bitpack](https://github.com/teoncreative/znet/tree/main/extensions/bitpack) | `quantize` | Sub-byte fields in a `Buffer`. A bool costs 1 bit instead of 8; a value bounded by 200 costs 8 instead of 16. Ranged ints and floats work out their own width |
+| [delta](https://github.com/teoncreative/znet/tree/main/extensions/delta) | `bitpack` | Send only what changed since a baseline the peer acknowledged. Snapshot history, wrap-safe sequence numbers, one flag bit per unchanged field |
 
 A six-field player state is 50 bits sent in full and 25 on average as a delta,
 measured over 3000 ticks with 20% packet loss.
@@ -27,25 +27,25 @@ measured over 3000 ticks with 20% packet loss.
 
 | | Dependency | |
 | --- | --- | --- |
-| [reflect](https://github.com/irrld/znet/tree/main/extensions/reflect) | none, **C++17** | Serialize a struct from its fields. A plain aggregate needs nothing declared at all; `ZNET_REFLECT` covers the rest |
-| [json](https://github.com/irrld/znet/tree/main/extensions/json) | nlohmann-json | Length-prefixed json as MessagePack or text, with the depth and size bounds that make parsing network-supplied json safe, plus a ready-made `PacketSerializer` |
-| [flatbuffers](https://github.com/irrld/znet/tree/main/extensions/flatbuffers) | FlatBuffers, **C++17** | FlatBuffers payloads with no way to reach a root without the `Verifier` having run |
-| [entt](https://github.com/irrld/znet/tree/main/extensions/entt) | EnTT, **C++17** | `Buffer` archives for `entt::snapshot` and `continuous_loader`, so an ECS registry replicates with entity remapping already handled |
+| [reflect](https://github.com/teoncreative/znet/tree/main/extensions/reflect) | none, **C++17** | Serialize a struct from its fields. A plain aggregate needs nothing declared at all; `ZNET_REFLECT` covers the rest |
+| [json](https://github.com/teoncreative/znet/tree/main/extensions/json) | nlohmann-json | Length-prefixed json as MessagePack or text, with the depth and size bounds that make parsing network-supplied json safe, plus a ready-made `PacketSerializer` |
+| [flatbuffers](https://github.com/teoncreative/znet/tree/main/extensions/flatbuffers) | FlatBuffers, **C++17** | FlatBuffers payloads with no way to reach a root without the `Verifier` having run |
+| [entt](https://github.com/teoncreative/znet/tree/main/extensions/entt) | EnTT, **C++17** | `Buffer` archives for `entt::snapshot` and `continuous_loader`, so an ECS registry replicates with entity remapping already handled |
 
 ### Engine types on the wire
 
 | | Dependency | |
 | --- | --- | --- |
-| [glm](https://github.com/irrld/znet/tree/main/extensions/glm) | glm, `quantize` | Read/write for `vec`, `mat` and `quat`, plus compressed forms: 4-byte quaternions, 4-byte normals, ranged fixed-point positions |
-| [box2d](https://github.com/irrld/znet/tree/main/extensions/box2d) | Box2D 3.x | Planar body state in 10 bytes instead of 28. Orientation is one wrapped angle, not a quaternion |
-| [bullet](https://github.com/irrld/znet/tree/main/extensions/bullet) | Bullet 3.x | Rigid body state in 15 bytes instead of 40 |
-| [jolt](https://github.com/irrld/znet/tree/main/extensions/jolt) | Jolt 5.x, **C++17** | Rigid body state in 15 bytes instead of 40 |
+| [glm](https://github.com/teoncreative/znet/tree/main/extensions/glm) | glm, `quantize` | Read/write for `vec`, `mat` and `quat`, plus compressed forms: 4-byte quaternions, 4-byte normals, ranged fixed-point positions |
+| [box2d](https://github.com/teoncreative/znet/tree/main/extensions/box2d) | Box2D 3.x, `bitpack` | Planar body state in 10 bytes instead of 28. Orientation is one wrapped angle, not a quaternion |
+| [bullet](https://github.com/teoncreative/znet/tree/main/extensions/bullet) | Bullet 3.x, `bitpack` | Rigid body state in 15 bytes instead of 40 |
+| [jolt](https://github.com/teoncreative/znet/tree/main/extensions/jolt) | Jolt 5.x, `bitpack`, **C++17** | Rigid body state in 15 bytes instead of 40 |
 
 ### Elsewhere
 
 | | Dependency | |
 | --- | --- | --- |
-| [spdlog](https://github.com/irrld/znet/tree/main/extensions/spdlog) | spdlog | Routes znet's logging into spdlog with the severity intact, rather than as a pre-formatted line |
+| [spdlog](https://github.com/teoncreative/znet/tree/main/extensions/spdlog) | spdlog | Routes znet's logging into spdlog with the severity intact, rather than as a pre-formatted line |
 
 ## Using one
 
@@ -104,6 +104,11 @@ is safe even on a machine that has none of the libraries.
 ```
 cmake -B build -DZNET_EXT_ALLOW_FETCH=OFF -DZNET_EXT_BULLET=OFF
 ```
+
+The dependency column is a build dependency too. `ZNET_EXT_BITPACK=OFF` makes
+`delta`, `box2d`, `bullet` and `jolt` skip themselves and say so. `quantize` is
+the one to leave alone: `bitpack` and `glm` link it unconditionally, so turning
+it off is a configure error rather than a skip.
 
 Configuring prints one line per extension, which is the quickest way to see
 what actually got built:

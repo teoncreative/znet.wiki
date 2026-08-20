@@ -29,10 +29,10 @@ void ConfigureClient() {
 }
 ```
 
-The `tcp` and `zdt` groups are always present and always settable. Only the one
-matching the session's `connection_type` is read, and setting the other is
-neither an error nor a warning, so a `zdt` block on a TCP session is dead
-configuration that looks live.
+`SessionOptions` holds two groups, `common` and `zdt`. There is no TCP group: a
+TCP session reads `common` and nothing else. `zdt` is always present and always
+settable, and setting it on a TCP session is neither an error nor a warning, so
+it is dead configuration that looks live.
 
 They are plain structs, not a typed-key map: every option is known at compile
 time, so unset fields simply keep their defaults.
@@ -41,16 +41,61 @@ time, so unset fields simply keep their defaults.
 
 | Field | Notes |
 | --- | --- |
-| `server_address` / `server_port` | Where to connect (client) or bind (server) |
-| `connection_timeout` | Give up on a connection attempt after this. Zero waits forever |
+| `server_address` / `server_port` | Where to connect. `ClientConfig` |
+| `bind_address` / `bind_port` | Where to listen. `ServerConfig`; a zero port lets the system pick, read back with `bind_address()` |
+| `connection_timeout` | How long a session may sit in its handshake before it is dropped: the client's own on `ClientConfig`, each accepted one on `ServerConfig`. Zero waits forever |
 | `connection_type` | `ConnectionType::ZDT` (the default) or `ConnectionType::TCP` |
 | `options` | Listener scope on a server; session scope on a client |
 | `child_options` | Server only: applied to each accepted session |
+
+`connection_timeout` is counted from the moment the session exists. A ZDT
+client's offline handshake, the cookie exchange and the MTU probe, runs inside
+`Connect()` before that point and is bounded by `handshake_retransmit`,
+`handshake_retries_per_rung` and the ladder instead; its failures come back as
+`Connect()`'s `Result` rather than as an event.
 
 The address string also accepts a Unix domain socket path, spelled
 `unix:/run/app.sock`. That requires `ConnectionType::TCP` (it is the stream
 backend; ZDT refuses paths), the port is ignored, and it is POSIX only. The
 server takes over a stale socket file on bind and unlinks it on close.
+
+## Address helpers
+
+`znet/inet_addr.h` has the three lookups that fill an address field in, each
+taking an `InetProtocolVersion`:
+
+| Call | Returns |
+| --- | --- |
+| `GetAnyBindAddress(v)` | `0.0.0.0` or `::`, the wildcard a server binds to |
+| `GetLocalAddresses(v)` | Every address this host is reachable at, loopback last. Never empty |
+| `GetLoopbackAddress(v)` | `127.0.0.1` or `::1`, and nothing else |
+
+```cpp
+void BindEverywhere() {
+  using znet::InetProtocolVersion;
+  znet::ServerConfig config{znet::GetAnyBindAddress(InetProtocolVersion::IPv4),
+                            25000, std::chrono::seconds(10)};
+
+  // every address a peer could dial this host at, loopback last
+  for (const std::string& ip :
+       znet::GetLocalAddresses(InetProtocolVersion::IPv4)) {
+    ZNET_LOG_INFO("reachable at {}:{}", ip, config.bind_port);
+  }
+}
+```
+
+`GetLocalAddresses` walks the host's own interfaces and keeps the ones a peer
+could plausibly dial. Interfaces that are down, link-local addresses
+(`169.254.0.0/16`, `fe80::/10`) and container or hypervisor bridges (`docker`,
+`br-`, `veth`, `virbr`, `vmnet`, `vboxnet`, matched by interface name) are left
+out. VPN interfaces are kept, since reaching a peer over one is a real case. At
+most eight routable addresses come back, loopback appended last, so the result
+is never empty even where enumeration fails outright.
+
+There is deliberately no "the local address" call. On a multi-homed host any
+single answer is a guess, and a wrong guess is invisible until a peer cannot
+reach you. Where one address has to be chosen, choose it from the list
+yourself; where a peer has to reach you, hand it the whole list.
 
 ## CommonOptions
 
@@ -61,7 +106,7 @@ Applies to any session, whatever the transport.
 | `idle_timeout` | 10 s | Drop a session that has heard nothing this long. Both transports implement it. Zero disables |
 | `keepalive_interval` | 1000 ms | Ping a connection with nothing else to send, keeping it inside the peer's `idle_timeout`. Transport-internal; never reaches the application. Zero disables |
 | `encryption` | `true` | Read only on the accepting side. See [Encryption and Compression](Encryption-and-Compression) |
-| `compression` | `Default` | Resolved at session start to whatever the build supports |
+| `compression` | `Default` | Accepting side only, like `encryption`. `Default` resolves at session start to whatever the build supports |
 | `compression_threshold` | 128 B | Below this, messages go uncompressed |
 | `send_queue_capacity` | 512 | Packets a session holds for its worker to encode |
 | `dump_on_decode_failure` | `false` | Log a hex dump of a payload whose frame fails to decode, capped at 512 bytes |
@@ -144,13 +189,19 @@ The settled MTU determines the largest message the connection can carry. See
 | Option | Default | Notes |
 | --- | --- | --- |
 | `cookie_secret_rotation` | 120 s | How often the server rotates its return-routability secret |
-| `max_connections` | 4096 | Established connections a server holds |
+| `max_connections` | 4096 | Established connections a server holds. Zero means unlimited |
 | `per_source_handshake_rate` | 20/s | Handshake messages accepted per source address |
 | `reassembly_timeout` | 5 s | Discard a partial message after this |
 | `max_reassembly_bytes` | 16 MiB | Ceiling on bytes held in partial reassemblies |
 | `max_reassemblies` | 256 | Concurrent partially reassembled messages |
 | `max_inbox_datagrams` | 4096 | Raw datagrams queued per connection before arrivals are dropped |
 | `outbound_queue_capacity` | 4096 | Encoded messages the transport holds before `Send()` fails |
+
+`cookie_secret_rotation`, `max_connections` and `per_source_handshake_rate`
+belong to the endpoint rather than to one session, as the socket buffers below
+do. `ServerOptions` has no ZDT group, so the backend takes them from
+`child_options.zdt` when the server is constructed and applies them to the
+listening endpoint as a whole.
 
 Reaching `max_reassembly_bytes` refuses to start *new* messages rather than
 discarding data already accepted, so a peer stalls instead of losing anything.
@@ -196,7 +247,7 @@ Listener scope: things that exist before any session does.
 | --- | --- | --- |
 | `backlog` | 0 | Pending-connection backlog. Zero uses `SOMAXCONN`. TCP only |
 | `max_connections` | 0 | Cap on concurrent sessions, refused at accept. Zero means unlimited |
-| `reuse_address` | `true` | `SO_REUSEADDR` on the listening socket |
+| `reuse_address` | `true` | `SO_REUSEADDR` on the listening socket. TCP only, and skipped on a Unix socket; ZDT's UDP socket always sets it |
 | `allowlist` | empty | Sources allowed to connect, as `CIDRBlock`s. Empty admits everyone the denylist does not refuse |
 | `denylist` | empty | Sources always refused. Wins over the allowlist |
 | `max_attempts_per_source` | 0 | Connection attempts one source IP may make per `attempt_window`. Zero disables |
@@ -224,5 +275,18 @@ Invalid blocks are dropped with an error at server construction, not enforced
 half-parsed. Unix socket listeners have no source address and bypass all of
 it; the socket file's permissions are their gate. On ZDT the attempt throttle
 counts every handshake-opening datagram, including retransmits of a lost one,
-so leave slack above the honest rate. Refusals show up as the
-`admission_rejected` counter in [Metrics](Metrics).
+so leave slack above the honest rate. A ZDT refusal shows up as the
+`admission_rejected` counter in [Metrics](Metrics); the TCP path has no counter
+of its own and only logs the verdict at debug level.
+
+## Tick rate
+
+Not part of the option structs: the loops take their rate from a call instead.
+
+| Call | Default | Notes |
+| --- | --- | --- |
+| `Client::SetTicksPerSecond(tps)` | 120 | The client's loop. A TCP client blocks on its socket rather than pacing, so this only bites on ZDT |
+| `Server::SetTicksPerSecond(tps)` | 120 | Every worker. The acceptor runs its own 60/s loop, which is not settable |
+
+A tick is cut short when a datagram arrives or an idle session is sent to, so
+raising either trades CPU for latency only where neither happens.

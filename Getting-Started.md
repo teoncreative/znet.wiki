@@ -33,9 +33,23 @@ target_link_libraries(your_target PRIVATE znet)
 | `ZNET_ENABLE_LTO` | `ON` | Link-time optimization for release builds, silently skipped where unsupported |
 | `ZNET_MAX_READ_ELEMENTS` | `65536` | Largest element count a vector, map or array read accepts. `0` removes the ceiling |
 | `ZNET_MAX_READ_STRING_LENGTH` | `65536` | Longest string a read accepts, in bytes. `0` removes the ceiling |
+| `ZNET_ENABLE_STRICT_WARNINGS` | `ON` | znet's own warning set for its own sources, `-Werror` included. Nothing reaches your targets |
+| `ZNET_PREFER_IPV4` | `OFF` | Take the first IPv4 result when a hostname resolves to both families |
+| `ZNET_PREFER_STD_SLEEP` | `OFF` | `std::this_thread::sleep_for` between ticks instead of the precise spin-and-sleep: less CPU, coarser timing |
 | `ZNET_BUILD_EXTENSIONS` | `ON` | The optional [extensions](Extensions). Each skips itself when its dependency is missing |
 | `ZNET_EXT_ALLOW_FETCH` | `ON` | `OFF` stops extensions downloading a missing dependency; they skip instead |
 | `ZNET_EXT_<NAME>` | `ON` | One extension off, e.g. `-DZNET_EXT_BULLET=OFF`. Names are in the [extensions](Extensions) page |
+| `ZNET_BUILD_BENCHMARKS` | `OFF` | The benchmark suite. Slow; each comparison library is a further opt-in (`ZNET_BENCH_ENET`, `ZNET_BENCH_RAKNET`, `ZNET_BENCH_GNS`) and is fetched when turned on |
+
+`ZNET_BUILD_EXTENSIONS` and `ZNET_BUILD_BENCHMARKS` are declared by the
+top-level `CMakeLists.txt`, which also pulls in the examples and the tests, so
+they do nothing for a consumer adding `external/znet/znet`. To get the
+extensions that way, add their directory yourself after the library:
+
+```cmake
+add_subdirectory(external/znet/extensions ${CMAKE_CURRENT_BINARY_DIR}/znet-ext)
+target_link_libraries(your_target PRIVATE znet-reflect)
+```
 
 ## A server
 
@@ -97,6 +111,10 @@ void OnEvent(Event& event) {
 }
 
 int RunServer() {
+  if (znet::Init() != Result::Success) {  // once, before anything else
+    return 1;
+  }
+
   g_codec = std::make_shared<Codec>();
   g_codec->Add(kChatMessage, std::make_unique<ChatSerializer>());
 
@@ -109,9 +127,15 @@ int RunServer() {
   }
   server.Listen();  // returns immediately; the server runs on its own thread
   server.Wait();    // blocks until it stops
+
+  znet::Cleanup();  // after the last znet object is gone
   return 0;
 }
 ```
+
+`znet::Init()` does the global setup, `WSAStartup` among it, and every later
+call is a cheap no-op, so a component may call it defensively. `Cleanup()`
+releases what it took.
 
 `Listen()` returns as soon as the listener is up. `Wait()` is what blocks, so a
 program that has other work to do simply does not call it.
@@ -122,6 +146,13 @@ Same shape. The difference is that a client has one session, handed to you when
 the connection completes rather than on accept.
 
 ```cpp
+class ClientHandler : public PacketHandler<ClientHandler, ChatMessage> {
+ public:
+  void OnPacket(std::shared_ptr<ChatMessage> packet) {
+    ZNET_LOG_INFO("server said: {}", packet->text);
+  }
+};
+
 bool OnConnected(ClientConnectedToServerEvent& event) {
   auto codec = std::make_shared<Codec>();
   codec->Add(kChatMessage, std::make_unique<ChatSerializer>());
@@ -140,6 +171,10 @@ void OnEvent(Event& event) {
 }
 
 int RunClient() {
+  if (znet::Init() != Result::Success) {
+    return 1;
+  }
+
   ClientConfig config{"127.0.0.1", 25000, std::chrono::seconds(10)};
   Client client{config};
   client.SetEventCallback(ZNET_BIND_GLOBAL_FN(OnEvent));
@@ -148,12 +183,20 @@ int RunClient() {
   }
   client.Connect();  // returns immediately
   client.Wait();
+
+  znet::Cleanup();
   return 0;
 }
 ```
 
 The third `ClientConfig` field is the connection timeout. Zero disables it,
 which means a client dialing an address that never answers waits forever.
+
+`SendPacket()` only queues, and it returns a `Result` rather than void.
+`QueueFull` is the backpressure signal: nothing was encoded, the packet is
+still yours, and retrying is the right response. `NotReady` means the handshake
+has not settled yet, which is why both snippets above send from the connected
+event rather than straight after `Connect()`.
 
 ## Which transport those used
 
@@ -178,6 +221,10 @@ version: stay on ZDT unless something in your environment only passes TCP.
 - Before you call znet from your own threads: [Threading Model](Threading-Model)
 
 Full programs live in the [examples](https://github.com/teoncreative/znet/tree/main/examples)
-folder: `basic` for TCP, `zdt` for reliable UDP, `userptr` for attaching your own
-state to a connection, `multiversion` for negotiating packet versions between
-builds, and `p2p` for hole punching.
+folder: `basic` for the smallest server and client pair, `zdt` for the delivery
+modes, `userptr` for attaching your own state to a connection, `multiversion`
+for negotiating packet versions between builds, `auth` for service-signed
+tokens and a session-bound client signature, `chat-tui` for a chat room with
+fan-out, and `p2p` for hole punching through a rendezvous server. All of them
+run on ZDT, `p2p` included once its punch lands; only its hop to the rendezvous
+server is TCP.

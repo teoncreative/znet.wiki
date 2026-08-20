@@ -48,6 +48,43 @@ ciphertext is the same length as its input.
 Turn it off only on an already-trusted transport, or to measure what the crypto
 costs. On the benchmark machine it costs roughly 1.1x at 8 KiB payloads.
 
+### The handshake
+
+Two reserved packets, exchanged before anything of yours can travel:
+
+| Packet | Id | Carries |
+| --- | --- | --- |
+| `HandshakePacket` | `(PacketId)(-2)` | A DH public key, the encryption flag and the compression type byte |
+| `ConnectionReadyPacket` | `(PacketId)(-3)` | A fixed magic string; a mismatch closes the session |
+
+`PacketId` is a `uint64_t`, so those two spellings are the top of its range
+rather than actual negative numbers, which is what keeps them clear of the ids
+an application hands out.
+
+The initiator sends its `HandshakePacket` first and always offers a key, so the
+server may pick either mode without a second round trip. Only the server's copy
+of the flag and the compression byte means anything: the initiator's carries
+defaults and is ignored. The server states its decision, including a key when it
+chose to encrypt, and both sides expand the resulting secret into their
+directional keys. Each side then sends a `ConnectionReadyPacket`, and receiving
+one completes the exchange.
+
+A server that requires encryption but receives a handshake with no key closes
+the session. So does an initiator whose server chose encryption and then sent no
+key of its own. Neither falls back to plaintext.
+
+### It owns the codec and the handler until it is done
+
+The encryption layer installs a `Codec` and a packet handler of its own on the
+session when the session is constructed, which is how the two packets above are
+routed while no application codec exists. When the exchange completes it clears
+both, with `SetCodec(nullptr)` and `SetHandler(nullptr)`, and only then calls
+`Ready()`.
+
+So a codec or handler set before the session is ready is discarded, and
+`SendPacket` refuses with `Result::NotReady` until the same moment. Both belong
+in the connect event, which fires after `Ready()`; see [Events](Events).
+
 ### What it gives you, precisely
 
 **Confidentiality against a passive observer.** Someone capturing traffic cannot
@@ -60,6 +97,11 @@ is dropped rather than decrypted and delivered. Replays are dropped too: each
 message carries a counter, and one already seen is refused. A message that
 reaches your handler arrived exactly once, unmodified, from whoever holds the
 session key.
+
+The encryption cannot be stripped off mid-session either. A plaintext message
+arriving once the keys exist is dropped rather than delivered, and the retired
+unauthenticated AES-CBC mode is refused outright rather than accepted for
+compatibility with an older znet.
 
 Counters run **per independently-ordered stream**, each with its own window of
 the last 64, which is what lets reordered messages through. On ZDT that stream
@@ -134,8 +176,14 @@ without holding that player's key, which is the usual reason to want it.
 
 Never send the exported value. It is a shared secret, and a listener who learns
 it can produce whatever proof was built on it. Pick a label unique to your
-protocol and put a version in it, so the scheme can change later. The call
-returns false on an unencrypted or not-yet-ready session.
+protocol and put a version in it, so the scheme can change later.
+
+It returns `Result::Success` with `out` filled, and leaves `out` untouched
+otherwise. `Result::Failure` means there is no settled exchange to bind to,
+either because the session is unencrypted or because it is not yet ready.
+`Result::InvalidArgument` means the label is empty or longer than
+`EncryptionLayer::kMaxExportLabelLength`, or `out_len` is zero or larger than
+`EncryptionLayer::kMaxExportLength`. 32 bytes is the usual ask.
 
 ## Compression
 
@@ -149,9 +197,16 @@ compressing ciphertext would achieve nothing.
 | `CompressionType::Zstandard` | zstd |
 | `CompressionType::None` | Off |
 
-Compression is compiled in whenever a zstd target is available; if none is found,
-CMake reports `zstd not found, compression disabled` and `Default` resolves to
-`None`. `ZNET_USE_EXTERNAL_ZSTD` selects *which* zstd, not whether to use one.
+Compression is compiled in whenever a zstd target is available, which the build
+signals by defining `ZNET_USE_ZSTD=1`; if none is found, CMake reports `zstd not
+found, compression disabled` and `Default` resolves to `None`. The define comes
+from znet's own CMake, not from you. `ZNET_USE_EXTERNAL_ZSTD` selects *which*
+zstd, not whether to use one: `OFF`, the default, uses the vendored copy, and
+`ON` requires an installed one through `find_package`.
+
+An explicit `Zstandard` on a build without zstd warns once and sends
+uncompressed rather than failing. An inbound zstd message on such a build cannot
+be decompressed and is dropped, which is why `Default` exists.
 
 ### The threshold
 
@@ -163,8 +218,14 @@ the default sits where compressing stops being actively harmful.
 
 The compression type is recorded per message, so one session freely mixes
 compressed and uncompressed messages, with no renegotiation and no cost to
-crossing the threshold in either direction. Setting it to zero compresses
-everything, which is almost always worse.
+crossing the threshold in either direction. The type is one byte in front of
+every payload, uncompressed ones included, so the marker costs the same whatever
+the setting. Setting the threshold to zero compresses everything, which is
+almost always worse.
+
+The threshold is measured on the serialized payload, before compression, so it
+is the size your serializer produced rather than the size that would go on the
+wire.
 
 ## Ordering in the pipeline
 
@@ -174,15 +235,22 @@ Outgoing:
 your packet -> serialize -> compress (if over threshold) -> encrypt -> transport
 ```
 
-Incoming reverses it. Compression sits inside encryption, so an observer sees
-your data compressed and then encrypted, never the plaintext.
+Incoming decrypts and then decompresses. Compression sits inside encryption, so
+an observer sees your data compressed and then encrypted, never the plaintext.
+
+Every message carries a compression type byte and an encryption mode byte,
+whatever the settings. An encrypted one adds a stream byte and a 7-byte counter
+in front of the ciphertext and a 16-byte tag behind it, which is the 24 bytes
+above.
 
 What an observer does still see is **length**. The ciphertext is exactly as long
 as the compressed plaintext, so message sizes reveal how well your traffic
 compressed. That matters only if attacker-influenced content shares a message
 with something secret, where the size becomes a hint about the secret; if that
-describes your traffic, set `compression = CompressionType::None` for those
-messages.
+describes your traffic, run those sessions with
+`compression = CompressionType::None`. There is no per-message override:
+`PeerSession::SetOutCompression` changes the setting for everything sent after
+it, and belongs on the session's own thread like the codec and the handler.
 
 ## Verifying it is on
 

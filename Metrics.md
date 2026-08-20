@@ -7,7 +7,7 @@ void SampleSession(PeerSession& session) {
 
   // any transport
   uint64_t sent = m.common.messages_sent;
-  uint64_t refused = m.common.send_failures;  // queue was full
+  uint64_t refused = m.common.send_failures;  // the transport dropped it
 
   // `connection_type` says which per-transport group carries real values
   if (m.connection_type == ConnectionType::ZDT) {
@@ -20,9 +20,10 @@ void SampleSession(PeerSession& session) {
 }
 
 void SampleServer(Server& server) {
+  // ZDT listeners only: a TCP one tracks none of this and comes back zeroed
   ServerMetrics s = server.metrics();
   uint64_t accepted = s.connections_accepted;
-  uint64_t rejected = s.zdt.cookies_rejected;  // ZDT only
+  uint64_t rejected = s.zdt.cookies_rejected;
 }
 ```
 
@@ -48,23 +49,39 @@ occasional reading that lags reality by a tick.
 The same choice means reading them from a thread other than the session's owner
 is a data race, however harmless the result looks. Sample from inside a handler
 or a tick callback; see [Threading Model](Threading-Model#what-you-may-call-and-from-where).
+`Server::metrics()` is the exception: it takes the listener's lock, so any
+thread may call it.
 
-Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely.
+Build with `-DZNET_ENABLE_METRICS=OFF` to compile them out entirely. The
+accessors stay, so calling code still compiles; `metrics()` returns a zeroed
+struct.
 
 ## Common counters
 
 | Counter | Meaning |
 | --- | --- |
 | `messages_sent` / `messages_received` | Whole messages |
-| `message_bytes_sent` / `message_bytes_received` | After encode, before transport framing |
+| `message_bytes_sent` | The encoded message, after compression and encryption, before transport framing |
+| `message_bytes_received` | The decoded payload, after decryption and decompression |
 | `wire_bytes_sent` / `wire_bytes_received` | Including transport framing |
-| `send_failures` | `SendPacket` refused, e.g. the queue was full |
-| `invalid_frames` | Inbound frames that failed to decode. See `max_invalid_frames` in [Configuration Reference](Configuration-Reference) |
+| `send_failures` | The transport refused a message that was already encoded |
+| `invalid_frames` | Inbound frames that failed to decode. `PeerSession::invalid_frames()` returns the same count and survives `ZNET_ENABLE_METRICS=OFF`. See `max_invalid_frames` in [Configuration Reference](Configuration-Reference) |
 | `outbound_queued` | Current queue depth. **Sampled**, not accumulated |
 
-`send_failures` is the one to alert on. A nonzero and rising value means the
-application is producing faster than the link drains, and packets are being
-refused, silently, unless you are checking `SendPacket`'s return value.
+The two byte counters are taken at opposite ends of the pipeline, so on a
+compressed or encrypted session they are not comparable with each other. Compare
+each with the wire counter beside it instead.
+
+`send_failures` is the one to alert on, and it counts what was lost rather than
+what was pushed back. `SendPacket` refusing a full queue is not counted here: it
+returns `Result::QueueFull`, the caller still holds the packet, and nothing is
+gone. A message counted here was encoded and then dropped, because the transport
+had closed, because the frame was empty or over TCP's size limit, or because
+ZDT's own send queue was full. Nothing in the send path reports that back to
+you, so this counter is the only sign.
+
+`outbound_queued` sitting near `send_queue_capacity` is the sign of the other
+problem, the application producing faster than the link drains.
 
 The gap between `message_bytes_sent` and `wire_bytes_sent` is the transport's
 overhead: framing, headers, retransmits.
@@ -73,7 +90,7 @@ overhead: framing, headers, retransmits.
 
 | Counter | Meaning |
 | --- | --- |
-| `writes` | `send()` calls that succeeded |
+| `writes` | Buffers written whole, message frames and the transport's own control frames alike. A partial write is retried rather than counted again, so this is not a `send()` call count |
 | `reads` | `recv()` calls that returned data |
 
 ## ZDT counters
@@ -122,13 +139,18 @@ the kernel owns all three.
 
 ## Server counters
 
+`Server::metrics()` is filled by the ZDT backend only. A TCP listener tracks
+none of it and returns a zeroed `ServerMetrics`, `connection_type` included, so
+per-session counters are all a TCP server has.
+
 | Counter | Meaning |
 | --- | --- |
+| `connection_type` | Which backend filled the struct |
 | `connections_accepted` | Total ever accepted |
-| `connections_active` | Currently held |
+| `connections_active` | Currently held. **Sampled**, refreshed as connections are harvested |
 
-ZDT-only, listener scope. These exist because ZDT rejects connections before a
-session exists, so they cannot live on one:
+The rest live on the listener rather than on a session because ZDT rejects
+connections before a session exists:
 
 | Counter | Meaning |
 | --- | --- |
