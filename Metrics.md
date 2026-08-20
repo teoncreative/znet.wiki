@@ -61,16 +61,18 @@ struct.
 | Counter | Meaning |
 | --- | --- |
 | `messages_sent` / `messages_received` | Whole messages |
-| `message_bytes_sent` | The encoded message, after compression and encryption, before transport framing |
-| `message_bytes_received` | The decoded payload, after decryption and decompression |
+| `message_bytes_sent` / `message_bytes_received` | On the wire: after compression and encryption, before transport framing. Received is counted as the transport handed it over, whether or not a codec and handler were installed to dispatch it |
+| `payload_bytes_sent` / `payload_bytes_received` | The serialized packet, before compression and encryption. Received only counts what reached a handler |
 | `wire_bytes_sent` / `wire_bytes_received` | Including transport framing |
 | `send_failures` | The transport refused a message that was already encoded |
 | `invalid_frames` | Inbound frames that failed to decode. `PeerSession::invalid_frames()` returns the same count and survives `ZNET_ENABLE_METRICS=OFF`. See `max_invalid_frames` in [Configuration Reference](Configuration-Reference) |
 | `outbound_queued` | Current queue depth. **Sampled**, not accumulated |
 
-The two byte counters are taken at opposite ends of the pipeline, so on a
-compressed or encrypted session they are not comparable with each other. Compare
-each with the wire counter beside it instead.
+Both pairs are measured at the same two stages on either end, so one peer's
+`message_bytes_sent` matches its peer's `message_bytes_received` for the same
+message, and the same holds for the payload pair. The gap between the two pairs
+is what compression and encryption cost, so `payload_bytes_sent` against
+`message_bytes_sent` is the compression ratio the session actually achieved.
 
 `send_failures` is the one to alert on, and it counts what was lost rather than
 what was pushed back. `SendPacket` refusing a full queue is not counted here: it
