@@ -149,11 +149,13 @@ port it punches from, and the rendezvous relays them to the match as further
 punch candidates, dropping any that matches the address it observed itself. A
 multi-homed host cannot know which of its addresses the peer shares, so it
 offers all of them; `p2p::kMaxPrivateEndpoints` caps what the protocol carries
-at 32. ZDT races every candidate from the one socket and the first answer wins,
+at 32. Both transports race every candidate at once and the first answer wins,
 so two peers behind the same NAT connect over the LAN without relying on
-hairpinning; TCP cycles through candidates across connect attempts with a
-per-attempt cap, which converges but slower. The punched session's own
-handshake is what confirms the right host answered.
+hairpinning. ZDT races from its one socket; TCP opens one socket per candidate,
+all bound to the same local port, so a candidate nobody answers costs a socket
+rather than a share of the budget, and offering more addresses never makes the
+punch slower. The punched session's own handshake is what confirms the right
+host answered.
 
 A session `PunchSync` produces drives itself on a thread of its own, and that
 thread dozes when idle rather than spinning, so holding a session open costs
