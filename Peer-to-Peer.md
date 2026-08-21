@@ -16,7 +16,7 @@ wiki applies unchanged.
 | `p2p::MeshLocator` | The same, but stays on the relay and brokers any number of punches |
 | `p2p::Host` | The shared UDP socket a mesh punches from, and the thread that drives its sessions |
 | `p2p::PunchSync` | The punch itself. Called by the locator; usable directly if you have addresses already |
-| `p2p::IsInitiator` | Decides which peer takes the server role |
+| `p2p::IsInitiator` | The tiebreak: of two peers, exactly one gets `true` |
 | `rendezvous-server` | A ready-to-run rendezvous server in the repo |
 
 ## Usage
@@ -37,14 +37,17 @@ bool OnPeerReady(p2p::PeerLocatorReadyEvent& event) {
 bool OnPeerConnected(p2p::PeerConnectedEvent& event) {
   g_session = event.session();
 
-  // both peers run the same code, so one has to take the server role. this
-  // derives it from the punch id so the two sides never both pick the same one.
-  bool acts_as_server = p2p::IsInitiator(event.punch_id(), event.self_peer_name(),
-                                         event.target_peer_name());
+  // the session has finished its handshake by the time this fires, so its
+  // codec and handler belong right here. See "Readiness" below.
+  g_session->SetCodec(BuildMyCodec());
+  g_session->SetHandler(std::make_shared<MyPacketHandler>(g_session));
 
-  // no SetCodec here: a session this locator produced still owes its own
-  // handshake, and the handshake holds the codec until it lands. See
-  // "Readiness" below.
+  // both peers run the same code, so one has to speak first. this derives it
+  // from the punch id so the two sides never both pick the same answer.
+  if (p2p::IsInitiator(event.punch_id(), event.self_peer_name(),
+                       event.target_peer_name())) {
+    SendFirstPacket(g_session);
+  }
   return false;
 }
 
@@ -71,7 +74,7 @@ int RunPeer() {
 | Event | When | Accessors |
 | --- | --- | --- |
 | `PeerLocatorReadyEvent` | Registered with the rendezvous server | `peer_name()`, `endpoint()` |
-| `PeerConnectedEvent` | The punch succeeded and a session exists; on a mesh it is ready too | `session()`, `punch_id()`, `self_peer_name()`, `target_peer_name()` |
+| `PeerConnectedEvent` | The punch landed and the session is ready | `session()`, `punch_id()`, `self_peer_name()`, `target_peer_name()` |
 | `PeerLocatorFailedEvent` | Something on the way to a peer failed | `phase()`, `reason()`, `target_peer()` |
 | `PeerLocatorCloseEvent` | The locator shut down | None |
 
@@ -88,26 +91,30 @@ somewhere that outlives the locator, as the example does.
 To reuse a locator for another peer, call `Connect()` again and handle the events
 again.
 
-**Somebody has to be the server.** Both peers run identical code, so without a
-tiebreak both would wait for the other to speak first. `p2p::IsInitiator` derives
-the answer from the punch id and the two names, so the two sides always
-disagree: exactly one gets `true`.
+**Somebody has to speak first.** Both peers run identical code, so without a
+tiebreak both would wait for the other. `p2p::IsInitiator` derives the answer
+from the punch id and the two names, so the two sides always disagree: exactly
+one gets `true`.
 
-This also decides encryption: the initiator is the accepting side, so its
-`options` are what the session adopts. See
-[Encryption and Compression](Encryption-and-Compression).
+That flag is also the session's `is_initiator`, and there it means the
+*connecting* role: the initiator offers a key and adopts whatever the other end
+states, so the peer that gets `false` is the accepting side and its `options`
+decide encryption and compression. See
+[Encryption and Compression](Encryption-and-Compression). `PeerLocator` gives
+you no say in those options, since `PunchSync` builds the session with the
+defaults; a mesh punches with `MeshLocator::Config::session_options`.
 
-**Readiness is not the punch.** `PeerLocator` fires `PeerConnectedEvent` the
-moment the punch lands, and the punched session runs its own handshake after
-that. The handshake owns the session's codec and handler until it completes and
-clears them, so a codec installed inside the event replaces the one the
-handshake needs and the session never becomes ready. Wait for `IsReady()`
-before installing yours; `SendPacket` answers `Result::NotReady` until then
-anyway.
+**Readiness is part of the punch.** A punched session still owes its own
+handshake, and that handshake owns the session's codec and handler until it
+lands, so neither locator resolves a punch any earlier: `PunchSync` waits for
+`IsReady()` on the worker, and `p2p::Host` holds its waiters until the tick
+sees it. `PeerConnectedEvent` therefore always carries a session whose
+handshake is done, which is what makes it the place for the codec and handler,
+exactly like a server's connected event.
 
-`MeshLocator` has no such gap. `p2p::Host` parks the caller until the session
-reports ready and only fires its callback then, so the event there carries a
-session whose handshake is done, exactly like a server's connected event.
+The cost is that readiness shares the punch budget: a peer that answers but
+never settles fails with `Result::Timeout`. `PunchSync` spends one budget on
+the two together, while `Host` allows its timeout for each.
 
 ## Transport
 
@@ -129,11 +136,13 @@ Every failure surfaces as a `PeerLocatorFailedEvent` carrying the phase, a
   registered. The relay link stays up, so `AskPeer` can simply be called
   again.
 - `PeerLocatorPhase::Punch` - the hole punch itself failed. `Result::Timeout`
-  is the usual reason. A mesh punch also reports `Result::CannotConnect` when
-  the session died before it went ready, `Result::AlreadyStopped` when the host
-  was stopped under it, `Result::IncompatibleVersion` on a ZDT protocol
-  mismatch, and `Result::InvalidBackend` if the relay brokered a TCP punch to
-  a mesh.
+  is the usual reason, and covers a session that punched through but never
+  finished its handshake. `Result::IncompatibleVersion` is a ZDT protocol
+  mismatch, and a TCP punch that met nothing but refusals reports
+  `Result::CannotConnect`. A mesh punch adds `Result::AlreadyStopped` when the
+  host was stopped under it and `Result::InvalidBackend` if the relay brokered
+  a TCP punch to a mesh, and uses `Result::CannotConnect` for a session that
+  died before it went ready.
 
 On the one-shot `PeerLocator`, Relay and Punch failures are followed by
 `PeerLocatorCloseEvent`, the terminal "no session is coming" signal; success is
@@ -144,18 +153,18 @@ handles all of them.
 
 ## Same-network peers
 
-Each locator reports every local address it has at identify, paired with the
-port it punches from, and the rendezvous relays them to the match as further
-punch candidates, dropping any that matches the address it observed itself. A
-multi-homed host cannot know which of its addresses the peer shares, so it
-offers all of them; `p2p::kMaxPrivateEndpoints` caps what the protocol carries
-at 32. Both transports race every candidate at once and the first answer wins,
-so two peers behind the same NAT connect over the LAN without relying on
-hairpinning. ZDT races from its one socket; TCP opens one socket per candidate,
-all bound to the same local port, so a candidate nobody answers costs a socket
-rather than a share of the budget, and offering more addresses never makes the
-punch slower. The punched session's own handshake is what confirms the right
-host answered.
+Each locator reports every local IPv4 address it has at identify, paired with
+the port it punches from, and the rendezvous relays them to the match as
+further punch candidates, dropping any that matches the address it observed
+itself. A multi-homed host cannot know which of its addresses the peer shares,
+so it offers all of them; `p2p::kMaxPrivateEndpoints` caps what the protocol
+carries at 32. Both transports race every candidate at once and the first
+answer wins, so two peers behind the same NAT connect over the LAN without
+relying on hairpinning. ZDT races from its one socket; TCP opens one socket per
+candidate, all bound to the same local port, so a candidate nobody answers
+costs a socket rather than a share of the budget, and offering more addresses
+never makes the punch slower. The punched session's own handshake is what
+confirms the right host answered.
 
 A session `PunchSync` produces drives itself on a thread of its own, and that
 thread dozes when idle rather than spinning, so holding a session open costs
@@ -239,15 +248,12 @@ than minting fresh registry entries.
 
 ## Status
 
-The module is younger than the rest of the library, but the gaps previously
-listed here are closed: the punch transport survives the wire, the locator
-joins its worker and its cross-thread state is guarded, failures surface as
-events, an unknown peer name is answered rather than ignored, and the whole
-rendezvous-and-punch flow runs end to end in `tests/locator.cc` over both
-transports. `p2p::Host` closed the architectural gap for meshes: its punches
-are event-driven and `StartPunch` never blocks. The one-shot `PeerLocator`
-still punches with a blocking `PunchSync` on its own worker.
+The module is younger than the rest of the library. The rendezvous-and-punch
+flow runs end to end in `tests/locator.cc` over both transports, and the mesh
+in `tests/p2p_host.cc`. A mesh punches event-driven on the host's tick and
+`Host::StartPunch` never blocks; the one-shot `PeerLocator` punches with a
+blocking `PunchSync` on its own worker.
 
-The open item tracked in TODO is the rendezvous observing the real public UDP
+The one item TODO still tracks is the rendezvous observing the real public UDP
 mapping instead of assuming the NAT preserves the local port, described under
 [Limits](#limits).
