@@ -1,7 +1,7 @@
 Optional add-ons that bridge znet to a third-party library, or add a layer the
 core deliberately does not carry. Each lives in `extensions/`, links znet the
-way your own code would, and adds nothing to the core target: a build with all
-of them off is byte-identical to one from before they existed.
+way your own code would, and adds nothing to the core target, which builds
+byte-identical with all of them off.
 
 They are separate because they carry dependencies the library refuses to take
 on. znet needs OpenSSL and zstd; it should not need a maths library because
