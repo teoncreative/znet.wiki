@@ -173,6 +173,18 @@ The two are separate because coalescing puts many messages in one datagram.
 Holding `max_messages_in_flight` near `max_datagrams_in_flight` would throttle small messages far
 below what the window actually allows.
 
+### Migration
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `enable_connection_migration` | false | Stamp every datagram with an 8-byte connection id so a peer can be found again after its source address changes |
+
+Off by default, and both ends must set it. It lays the wire for keeping a
+session alive across a network change: the id is this endpoint's guid, and it
+costs 8 bytes of MTU. The routing that acts on it, path-validating a new
+address before the send target follows it, is not built yet, so today a
+receiver reads the id and ignores it.
+
 ### Handshake and MTU
 
 | Option | Default | Notes |
