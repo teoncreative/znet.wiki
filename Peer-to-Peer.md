@@ -338,14 +338,15 @@ succeeds; with one, the relayed connections do.
 
 The brokering logic itself is `znet::p2p::RendezvousServer`
 (`znet/p2p/rendezvous_server.h`), so it can also run inside a larger process:
-construct it with a `Config`, call `Start()`, and read `bind_address()` back
+construct it with a `RendezvousServerConfig`, call `Start()`, and read
+`bind_address()` back
 if you bound port 0. The shipped binary is a thin wrapper over it.
 
 A public broker is a spam target, so it defends itself on two levels.
-`Config::options` is a full `ServerOptions`, meaning the listener-level
+`RendezvousServerConfig::options` is a full `ServerOptions`, meaning the listener-level
 protections apply: allow/deny lists, the per-source connection throttle and
 `max_connections`, which the listener enforces. On top of that,
-`Config::max_requests_per_window` (default 30, over `Config::request_window`,
+`max_requests_per_window` (default 30, over `request_window`,
 default 10 s) bounds the requests one connected client may make; a gathering
 and a connect-peer both count, and a client over the limit is dropped, with
 the connection throttle pricing the reconnect. Zero disables the limit.
