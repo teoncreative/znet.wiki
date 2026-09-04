@@ -167,3 +167,27 @@ connections before a session exists:
 spoofed-source flood being turned away, which is what those mechanisms are for.
 Rising `datagrams_unroutable` on its own more often means peers whose NAT
 mapping changed than an attack.
+
+## Relay counters
+
+`RelayServer::metrics()` returns a `RelayMetrics`, zeroed with metrics
+compiled out. [Peer-to-Peer](Peer-to-Peer#the-relay) says what an allocation
+and a bind are.
+
+| Counter | Meaning |
+| --- | --- |
+| `allocations_active` | Live allocations, bound or not. **Sampled** |
+| `allocations_total` | Ever allocated |
+| `allocations_expired` | Freed unbound after `bind_timeout`, or idle after `idle_timeout` |
+| `binds_accepted` | Sources that presented the right token to a free slot |
+| `binds_refused` | Wrong token, or both slots already taken |
+| `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |
+| `datagrams_dropped` | From a source that never bound, or before the other side did |
+| `probes_answered` | `Reflect` probes the control port answered |
+| `probes_refused` | Too short to be safe against amplification, or over the per-source throttle |
+
+`allocations_total` rising with `allocations_expired` close behind and
+`binds_accepted` at about twice the difference is the healthy picture: every
+pairing got a relay, most punched direct and let it expire, and the rest bound
+it. `binds_refused` rising on its own means someone is guessing tokens.
+

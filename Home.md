@@ -20,8 +20,8 @@ callback, and owns the threads that drive them.
 - Keepalives and an idle timeout on both transports.
 - Per-session and per-server counters, compiled out entirely at
   `-DZNET_ENABLE_METRICS=OFF`.
-- NAT traversal: a rendezvous server, hole punching, and one shared socket for
-  a mesh.
+- NAT traversal in steps: gathering, a rendezvous server, hole punching on
+  one shared socket for a mesh, and a relay for the peers that cannot punch.
 - Protocol version negotiation on the ZDT handshake, refusing a mismatch rather
   than guessing.
 
@@ -44,7 +44,8 @@ callback, and owns the threads that drive them.
 | [Encryption and Compression](Encryption-and-Compression) | How both are negotiated, and who decides |
 | [Metrics](Metrics) | The counters, and reading them without lying to yourself |
 | [Extensions](Extensions) | Optional add-ons: smaller packets, automatic serialization, engine types on the wire |
-| [Peer-to-Peer](Peer-to-Peer) | Rendezvous and hole punching |
+| [Peer-to-Peer](Peer-to-Peer) | Gathering, rendezvous, hole punching and the relay fallback |
+| [API Stability](API-Stability) | Which parts may change, and how much notice you get |
 
 ## Requirements
 

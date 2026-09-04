@@ -20,18 +20,19 @@ than on the thread that created the server or client. This page is the contract.
 A ZDT server adds a receive thread that takes datagrams off the shared UDP
 socket and routes them to the right session.
 
-**P2P:** one thread per punched session, or one for all of them.
+**P2P:** one thread for everything on a host, or one per TCP-punched session.
 
 | Thread | Runs |
 | --- | --- |
-| Session | A session `p2p::PunchSync` produced drives itself: reads, your handlers, encodes and flushes |
-| Host tick | A mesh's `p2p::Host` does all of that for every session it punched, off one shared UDP socket, plus the punches still in flight |
+| Host tick | `p2p::Host` reads its one UDP socket, drives the gathers and punches still in flight, and does the reads, handlers, encodes and flushes of every session it punched |
+| Session | A session `p2p::tcp::PunchSync` produced drives itself the same way |
+| Relay | `p2p::RelayServer` runs one thread that polls its sockets; `Allocate()` and `metrics()` are safe from any thread |
 
-Both nap after an idle pass rather than spinning. A locator's own events come
-from elsewhere again: the name and a Rendezvous failure fire on the relay
-client's loop, while `PeerLocator` reports its punch outcome from an internal
-worker and `MeshLocator` reports each one from the host tick. See
-[Peer-to-Peer](Peer-to-Peer).
+All of them nap after an idle pass rather than spinning. A locator's own
+events come from elsewhere again: the name and an Exchange failure fire on
+the link client's loop, `p2p::PeerLocator` reports each gather and punch from
+the host tick, and `tcp::PeerLocator` reports its punch from an internal
+worker. See [Peer-to-Peer](Peer-to-Peer).
 
 Workers get sessions by least-loaded assignment at promotion. A session stays
 with its worker for life, so all of *one* session's callbacks are serialized.
@@ -89,9 +90,8 @@ refusal happens before encoding, so nothing is lost.
 thread, which is what you get inside the connected event or inside an
 `OnPacket`. Calling them from elsewhere while the session is live races the
 thread that reads them. They also want a session that is already ready, since
-the handshake holds both until it finishes; every connected event hands you one
-except `PeerLocator`'s, which is the exception
-[Peer-to-Peer](Peer-to-Peer) covers.
+the handshake holds both until it finishes; every connected event hands you
+one, `PeerConnectedEvent` included, as [Peer-to-Peer](Peer-to-Peer) explains.
 
 `metrics()` returns a copy, but the counters it copies are plain members written
 by the owning thread with no atomics, and it samples live transport state on the
@@ -117,9 +117,9 @@ returns and you keep the session it produced.
 
 Destroying a `Server` or `Client` stops and joins its threads, so no callback can
 be running once the destructor returns. Do not destroy either from inside its own
-callback. A `p2p::Host` and both locators do the same, and `Host::Stop` also
-resolves every punch still outstanding with `Result::AlreadyStopped` rather than
-dropping the callback.
+callback. A `p2p::Host`, both locators and a `p2p::RelayServer` do the same,
+and `Host::Stop` also resolves every gather and punch still outstanding with
+`Result::AlreadyStopped` rather than dropping the callback.
 
 ## Debug assertions
 

@@ -225,6 +225,6 @@ folder: `basic` for the smallest server and client pair, `zdt` for the delivery
 modes, `userptr` for attaching your own state to a connection, `multiversion`
 for negotiating packet versions between builds, `auth` for service-signed
 tokens and a session-bound client signature, `chat-tui` for a chat room with
-fan-out, and `p2p` for hole punching through a rendezvous server. All of them
-run on ZDT, `p2p` included once its punch lands; only its hop to the rendezvous
-server is TCP.
+fan-out, and `p2p` for gathering, hole punching and the relay fallback through
+a rendezvous server. All of them run on ZDT, `p2p` included once its punch
+lands; only its hop to the rendezvous server is TCP.
