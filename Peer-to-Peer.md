@@ -16,7 +16,7 @@ The whole module is [experimental](API-Stability); the pieces under
 
 | Step | Call | What happens |
 | --- | --- | --- |
-| Gather | `Host::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `RelayServer`'s control port) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
+| Gather | `Host::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `RelayServer`'s address) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
 | Exchange | a broker | Pairs two gatherings. Each side gets a `PunchOffer` holding the other's candidates, reflexive first, then host, then a Relayed one the broker allocated on its relay. `RendezvousServer` is znet's broker; the section below is for bringing your own |
 | Punch | `Host::Punch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
 | Session | the callback | Fires on the host's thread with a session whose handshake has finished, so its codec and handler belong right there |
@@ -74,7 +74,7 @@ void OnEvent(Event& event) {
 }
 
 int RunPeer() {
-  p2p::PeerLocator::Config config;
+  p2p::PeerLocatorConfig config;
   config.server_address = "rendezvous.example.com";
   config.server_port = 5001;
   g_locator.reset(new p2p::PeerLocator(config));
@@ -87,7 +87,7 @@ int RunPeer() {
 }
 ```
 
-`PeerLocator::Config` also carries the punch socket's own `Host::Config`
+`PeerLocatorConfig` also carries the punch socket's own `HostConfig`
 (bind address and the session options every punched session is built with)
 and the three timers: `gather_timeout`, `punch_timeout` and `relay_delay`.
 See [Configuration Reference](Configuration-Reference#peer-to-peer).
@@ -126,7 +126,7 @@ That flag is also the session's `is_initiator`, and there it means the
 states, so the peer that gets `false` is the accepting side and its `options`
 decide encryption and compression. See
 [Encryption and Compression](Encryption-and-Compression). Those options are
-`Host::Config::session_options`, reached through `PeerLocator::Config::host`
+`HostConfig::session_options`, reached through `PeerLocatorConfig::host`
 when the locator owns the host.
 
 **Readiness is part of the punch.** A punched session still owes its own
@@ -154,49 +154,52 @@ server's connected event.
 answers: a symmetric NAT on either side, a NAT that does not preserve ports,
 or a firewall that drops unsolicited UDP.
 
-It works like this. When a broker pairs two peers it calls
-`RelayServer::Allocate()`, which opens one UDP port for that pairing and mints
-a random 64-bit token, and hands both peers the same port and token as a
-Relayed candidate. Each peer sends `RelayBind` with the token from its punch
-socket until `RelayBound` comes back; once both have bound, everything either
-one sends to that port is forwarded to the other, byte for byte. The ZDT
-handshake and the session's key exchange run through it unchanged, so the
-relay holds nothing that decrypts and never inspects more than the first byte
-and the offline header of a datagram.
+It works like this. The relay is one UDP port. When a broker pairs two peers
+it calls `RelayServer::Allocate()`, which opens a pairing (a channel number
+and a random 64-bit token) and hands both peers the relay's address and the
+token as a Relayed candidate. Each peer sends `RelayBind` with the token from
+its punch socket until `RelayBound` comes back naming the channel. From then
+on every datagram it sends to the relay carries a four-byte header (a marker
+byte and the 24-bit channel) and is forwarded, header and all, to the other
+peer bound on that channel; the receiving host routes by the channel and
+strips the header before the transport sees the datagram. The ZDT handshake
+and the session's key exchange run through it unchanged, so the relay holds
+nothing that decrypts and never inspects more than the header and, on a bind
+or a probe, the offline header.
 
 Safety comes from the token, the two-slot rule (a third source is refused),
-forwarding nothing from a source that never bound, freeing allocations that
-nobody binds within `bind_timeout` or that go idle for `idle_timeout`, a cap
-on how many exist, and a per-source throttle on the control port. Cost: the
-kernel demultiplexes by port, so a forwarded datagram is one `recvfrom` into
-a stack buffer, a compare against two addresses and one `sendto`, without an
-allocation; one thread polls every socket.
+forwarding nothing from a source that never bound the channel it names,
+freeing pairings that nobody binds within `bind_timeout` or that go idle for
+`idle_timeout`, a cap on how many exist, and a per-source throttle on probes.
+Cost: a forwarded datagram is one `recvfrom` into a stack buffer, a hash
+lookup on the channel, a compare against two addresses and one `sendto`,
+without an allocation; one thread blocks on the one socket. A pairing costs
+memory rather than a port or a descriptor, so `max_allocations` is what
+bounds the relay, and a relayed session pays four bytes of MTU for the header.
 
-The relay's control port doubles as the **reflector**: it answers a `Reflect`
-with the address the probe arrived from, which is how `Host::Gather` learns a
-socket's public mapping. A probe is padded to be larger than its answer, so
-the port cannot be used to amplify.
+The same port doubles as the **reflector**: it answers a `Reflect` with the
+address the probe arrived from, which is how `Host::Gather` learns a socket's
+public mapping. A probe is padded to be larger than its answer, so the port
+cannot be used to amplify.
 
 To run one with the shipped rendezvous:
 
 ```bash
-./build/rendezvous-server/rendezvous-server --relay --relay-ports 30000-30999
+./build/rendezvous-server/rendezvous-server --relay
 ```
 
-`--relay` turns it on, `--relay-control` sets the control port (default 5002)
-and `--relay-ports min-max` the range allocations come from, which is what
-your firewall rule opens for UDP; without a range the OS picks ephemeral
-ports. `--relay-host` names the relay's public host when it is not the one
-peers reached the rendezvous at; it is resolved once at start, which fails
-rather than run with a name that does not resolve. Embedding it is the same
-knobs on `RendezvousServer::Config`: `relay_enabled`, `relay` (a
-`RelayServer::Config`) and `relay_host`.
+`--relay` turns it on and `--relay-port` sets the port (default 5002), the
+one UDP port your firewall opens. `--relay-host` names the relay's public
+host when it is not the one peers reached the rendezvous at; it is resolved
+once at start, which fails rather than run with a name that does not resolve.
+Embedding it is the same knobs on `RendezvousServerConfig`:
+`relay_enabled`, `relay` (a `RelayServerConfig`) and `relay_host`.
 
-Every allocation costs the relay host a port and, once used, the bandwidth
-of one connection in both directions. `RelayMetrics` (see
+A pairing that gets used costs the relay host the bandwidth of one
+connection in both directions. `RelayMetrics` (see
 [Metrics](Metrics#relay-counters)) says how many are live and how much is
-flowing, and `RelayServer::Free(port)` hands one back early when the broker
-knows the pairing is over, rather than waiting for its timers.
+flowing, and `RelayServer::Free(channel)` hands one back early when the
+broker knows the pairing is over, rather than waiting for its timers.
 
 ## Bringing your own broker
 
@@ -343,7 +346,7 @@ the connection throttle pricing the reconnect. Zero disables the limit.
 Peers are named the moment they connect, so there is nothing to repeat for a
 fresh name; a Relayed candidate a client claims for itself is dropped, since
 only the server hands those out; and a client is never paired with itself,
-which would otherwise cost a relay port per ask. The welcome carries
+which would otherwise cost a relay pairing per ask. The welcome carries
 `kRendezvousProtocolVersion`, so a client from another generation of the
 protocol fails at once instead of waiting for a name that never comes.
 

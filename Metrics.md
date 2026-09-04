@@ -184,8 +184,8 @@ are.
 | `binds_accepted` | Sources that presented the right token to a free slot |
 | `binds_refused` | Wrong token, or both slots already taken |
 | `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |
-| `datagrams_dropped` | From a source that never bound, or before the other side did |
-| `probes_answered` | `Reflect` probes the control port answered |
+| `datagrams_dropped` | An unknown channel, a source that never bound it, or before the other side did |
+| `probes_answered` | `Reflect` probes answered |
 | `probes_refused` | Too short to be safe against amplification, or over the per-source throttle |
 
 `allocations_total` rising with `allocations_expired` close behind and

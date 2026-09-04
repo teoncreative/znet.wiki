@@ -296,7 +296,7 @@ raising either trades CPU for latency only where neither happens.
 The P2P module has structs of its own, all [experimental](API-Stability).
 [Peer-to-Peer](Peer-to-Peer) explains the flow they configure.
 
-### Host::Config
+### HostConfig
 
 | Option | Default | Notes |
 | --- | --- | --- |
@@ -316,20 +316,20 @@ What `Host::Punch` takes; a locator fills it from the rendezvous.
 | `timeout` | 5000 ms | For the punch, then again for the handshake |
 | `relay_delay` | 1000 ms | How long the direct candidates have the race to themselves. A relayed candidate is bound from the start but carries punch traffic only after this, so a working direct path always wins |
 
-### PeerLocator::Config
+### PeerLocatorConfig
 
 | Option | Default | Notes |
 | --- | --- | --- |
 | `server_address`, `server_port` | | The rendezvous |
-| `host` | `Host::Config{}` | The punch socket, as above |
+| `host` | `HostConfig{}` | The punch socket, as above |
 | `gather_timeout` | 2000 ms | How long the reflectors get before the gathering goes out with whatever came back |
 | `punch_timeout` | 5000 ms | `PunchOffer::timeout` for every punch |
 | `relay_delay` | 1000 ms | `PunchOffer::relay_delay` for every punch |
 
-`tcp::PeerLocator::Config` has `server_address`, `server_port` and a
+`tcp::PeerLocatorConfig` has `server_address`, `server_port` and a
 `punch_timeout` (5000 ms) only.
 
-### RendezvousServer::Config
+### RendezvousServerConfig
 
 | Option | Default | Notes |
 | --- | --- | --- |
@@ -338,18 +338,17 @@ What `Host::Punch` takes; a locator fills it from the rendezvous.
 | `options` | `ServerOptions{}` | The listener's admission rules |
 | `max_requests_per_window`, `request_window` | 30, 10 s | Gatherings and asks one client may send per window; over it, the client is dropped. Zero disables |
 | `relay_enabled` | false | Run a `RelayServer` alongside |
-| `relay` | `RelayServer::Config{}` | Its configuration |
+| `relay` | `RelayServerConfig{}` | Its configuration |
 | `relay_host` | `""` | The host peers reach the relay at; empty means the host they reached the rendezvous at. Resolved once at `Start()`, which fails with `InvalidAddress` if it does not |
 
-### RelayServer::Config
+### RelayServerConfig
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `bind_address` | `"0.0.0.0"` | Every relay socket |
-| `control_port` | 5002 | The fixed, advertised port that answers `Reflect` |
-| `port_min`, `port_max` | 0, 0 | The range allocations are bound from, inclusive; both zero lets the OS pick. A range is what a firewall rule can be written for |
-| `bind_timeout` | 15 s | An allocation nobody has bound both sides of is freed after this |
-| `idle_timeout` | 30 s | A bound allocation with no traffic is freed after this. ZDT keepalives keep a live session well inside it |
-| `max_allocations` | 1024 | `Allocate()` refuses with `Result::ServerFull` beyond this |
+| `bind_address` | `"0.0.0.0"` | The relay socket |
+| `port` | 5002 | The one UDP port everything happens on: binds, relayed datagrams and `Reflect`. Zero picks an ephemeral one, read back with `address()` |
+| `bind_timeout` | 15 s | A pairing nobody has bound both sides of is freed after this |
+| `idle_timeout` | 30 s | A bound pairing with no traffic is freed after this. ZDT keepalives keep a live session well inside it |
+| `max_allocations` | 4096 | `Allocate()` refuses with `Result::ServerFull` beyond this. Pairings cost memory, not ports, so this is the only bound |
 | `max_probes_per_source`, `probe_window` | 30, 10 s | `Reflect` probes one source may send per window; beyond it they are dropped. Zero disables |
 
