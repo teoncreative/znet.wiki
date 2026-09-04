@@ -206,8 +206,8 @@ broker knows the pairing is over, rather than waiting for its timers.
 A game with a master server of its own does not need `RendezvousServer`; the
 pieces stack up the same way:
 
-1. Run a `RelayServer` in the master and tell peers its `control_address()`,
-   so they gather against it. Without a relay, `Host::Gather` with no
+1. Run a `RelayServer` in the master and tell peers its `address()`, so
+   they gather against it. Without a relay, `Host::Gather` with no
    reflectors still yields the host candidates, and your broker can add a
    Reflexive candidate from the address it observed the peer at, paired with
    the peer's punch port.
@@ -216,15 +216,18 @@ pieces stack up the same way:
    `Buffer` the way znet's own packets do, capped at `p2p::kMaxCandidates`.
 3. When two peers should meet, `Allocate()` once, then build both offers:
    the other's candidates reflexive first, then host, then the Relayed one
-   with the port and token, the same on both sides. Pick a `punch_id` both
-   sides get.
+   with the relay's address and the token, the same on both sides. Pick a
+   `punch_id` both sides get.
 4. Each side calls `Host::Punch` with its offer and `is_initiator` from
    `p2p::IsInitiator`, and `Free()`s the allocation when it knows the
    pairing is over, if it ever does.
 
 znet's own packets use an unspecified host (`0.0.0.0`) on a reflector or
 relayed candidate to mean "the host you reached me at", resolved by the
-locator; your own packets can just carry real addresses.
+locator; your own packets can just carry real addresses. The
+[broker example](https://github.com/teoncreative/znet/tree/main/examples/broker)
+is this list as code: a broker with an embedded relay and a peer that
+gathers, registers and punches on the offer it gets back.
 
 ## Same-network peers
 
@@ -240,7 +243,10 @@ right host answered.
 
 Punching without a broker at all, the candidate list `Host::Punch` takes is
 the peer's addresses however you exchanged them; `Host::Gather` is the half
-of that exchange you produce.
+of that exchange you produce. The
+[p2p-steps example](https://github.com/teoncreative/znet/tree/main/examples/p2p-steps)
+runs the three steps by hand between two hosts in one process, with a
+switch that forces the relay to carry the session.
 
 ## Limits
 

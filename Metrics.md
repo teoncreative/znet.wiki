@@ -61,7 +61,7 @@ struct.
 | Counter | Meaning |
 | --- | --- |
 | `messages_sent` / `messages_received` | Whole messages |
-| `message_bytes_sent` / `message_bytes_received` | On the wire: after compression and encryption, before transport framing. Received is counted as the transport handed it over, whether or not a codec and handler were installed to dispatch it |
+| `message_bytes_sent` / `message_bytes_received` | On the wire: after compression and encryption, before transport framing. Received is counted as the session pulls it from the transport, which it only does once a codec and handler are installed |
 | `payload_bytes_sent` / `payload_bytes_received` | The serialized packet, before compression and encryption. Received only counts what reached a handler |
 | `wire_bytes_sent` / `wire_bytes_received` | Including transport framing |
 | `send_failures` | The transport refused a message that was already encoded |
