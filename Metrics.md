@@ -171,14 +171,16 @@ mapping changed than an attack.
 ## Relay counters
 
 `RelayServer::metrics()` returns a `RelayMetrics`, zeroed with metrics
-compiled out. [Peer-to-Peer](Peer-to-Peer#the-relay) says what an allocation
-and a bind are.
+compiled out. The struct lives in `znet/p2p/relay_server.h` rather than
+`metrics.h`, since it is experimental with the rest of the relay.
+[Peer-to-Peer](Peer-to-Peer#the-relay) says what an allocation and a bind
+are.
 
 | Counter | Meaning |
 | --- | --- |
 | `allocations_active` | Live allocations, bound or not. **Sampled** |
 | `allocations_total` | Ever allocated |
-| `allocations_expired` | Freed unbound after `bind_timeout`, or idle after `idle_timeout` |
+| `allocations_expired` | Freed unbound after `bind_timeout`, idle after `idle_timeout`, or by `Free()` |
 | `binds_accepted` | Sources that presented the right token to a free slot |
 | `binds_refused` | Wrong token, or both slots already taken |
 | `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |

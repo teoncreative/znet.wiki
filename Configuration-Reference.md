@@ -306,7 +306,7 @@ The P2P module has structs of its own, all [experimental](API-Stability).
 
 ### PunchOffer
 
-What `Host::StartPunch` takes; a locator fills it from the rendezvous.
+What `Host::Punch` takes; a locator fills it from the rendezvous.
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -316,13 +316,12 @@ What `Host::StartPunch` takes; a locator fills it from the rendezvous.
 | `timeout` | 5000 ms | For the punch, then again for the handshake |
 | `relay_delay` | 1000 ms | How long the direct candidates have the race to themselves. A relayed candidate is bound from the start but carries punch traffic only after this, so a working direct path always wins |
 
-### PeerLocatorConfig
+### PeerLocator::Config
 
 | Option | Default | Notes |
 | --- | --- | --- |
 | `server_address`, `server_port` | | The rendezvous |
-| `session_options` | `SessionOptions{}` | As `Host::Config` |
-| `bind_address`, `bind_port` | `"0.0.0.0"`, 0 | As `Host::Config` |
+| `host` | `Host::Config{}` | The punch socket, as above |
 | `gather_timeout` | 2000 ms | How long the reflectors get before the gathering goes out with whatever came back |
 | `punch_timeout` | 5000 ms | `PunchOffer::timeout` for every punch |
 | `relay_delay` | 1000 ms | `PunchOffer::relay_delay` for every punch |
@@ -340,7 +339,7 @@ What `Host::StartPunch` takes; a locator fills it from the rendezvous.
 | `max_requests_per_window`, `request_window` | 30, 10 s | Gatherings and asks one client may send per window; over it, the client is dropped. Zero disables |
 | `relay_enabled` | false | Run a `RelayServer` alongside |
 | `relay` | `RelayServer::Config{}` | Its configuration |
-| `relay_address` | `""` | The host peers reach the relay at; empty means the host they reached the rendezvous at |
+| `relay_host` | `""` | The host peers reach the relay at; empty means the host they reached the rendezvous at. Resolved once at `Start()`, which fails with `InvalidAddress` if it does not |
 
 ### RelayServer::Config
 

@@ -18,7 +18,7 @@ The whole module is [experimental](API-Stability); the pieces under
 | --- | --- | --- |
 | Gather | `Host::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `RelayServer`'s control port) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
 | Exchange | a broker | Pairs two gatherings. Each side gets a `PunchOffer` holding the other's candidates, reflexive first, then host, then a Relayed one the broker allocated on its relay. `RendezvousServer` is znet's broker; the section below is for bringing your own |
-| Punch | `Host::StartPunch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
+| Punch | `Host::Punch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
 | Session | the callback | Fires on the host's thread with a session whose handshake has finished, so its codec and handler belong right there |
 
 ## The pieces
@@ -27,6 +27,7 @@ The whole module is [experimental](API-Stability); the pieces under
 | --- | --- |
 | `p2p::Host` | The one UDP socket everything happens on: the gathering, the punches in flight and the sessions they become, driven by one thread |
 | `p2p::Candidate`, `p2p::PunchOffer` | A typed address and everything one peer punches from; `znet/p2p/punch.h` |
+| `p2p/events.h` | The locator events and `PeerLocatorPhase`, shared by both locators |
 | `p2p::PeerLocator` | The whole flow over znet's rendezvous, for two players or a mesh |
 | `p2p::RendezvousServer` | The broker, embeddable, with an optional relay of its own |
 | `p2p::RelayServer` | The relay and the reflector, embeddable in any broker |
@@ -73,7 +74,7 @@ void OnEvent(Event& event) {
 }
 
 int RunPeer() {
-  p2p::PeerLocatorConfig config;
+  p2p::PeerLocator::Config config;
   config.server_address = "rendezvous.example.com";
   config.server_port = 5001;
   g_locator.reset(new p2p::PeerLocator(config));
@@ -86,10 +87,10 @@ int RunPeer() {
 }
 ```
 
-`PeerLocatorConfig` also carries the session options every punched session
-is built with, the punch socket's bind address, and the three timers:
-`gather_timeout`, `punch_timeout` and `relay_delay`. See
-[Configuration Reference](Configuration-Reference#peer-to-peer).
+`PeerLocator::Config` also carries the punch socket's own `Host::Config`
+(bind address and the session options every punched session is built with)
+and the three timers: `gather_timeout`, `punch_timeout` and `relay_delay`.
+See [Configuration Reference](Configuration-Reference#peer-to-peer).
 
 ## Events
 
@@ -116,15 +117,17 @@ each session somewhere that outlives the event.
 **Somebody has to speak first.** Both peers run identical code, so without a
 tiebreak both would wait for the other. `p2p::IsInitiator` derives the answer
 from the punch id and the two names, so the two sides always disagree: exactly
-one gets `true`.
+one gets `true`. The same holds for `PunchOffer::is_initiator` when you drive
+`Host::Punch` yourself: exactly one side passes `true`, and two `false`s time
+out with nothing to say why.
 
 That flag is also the session's `is_initiator`, and there it means the
 *connecting* role: the initiator offers a key and adopts whatever the other end
 states, so the peer that gets `false` is the accepting side and its `options`
 decide encryption and compression. See
 [Encryption and Compression](Encryption-and-Compression). Those options are
-`PeerLocatorConfig::session_options`, or `Host::Config::session_options` when
-you drive the host yourself.
+`Host::Config::session_options`, reached through `PeerLocator::Config::host`
+when the locator owns the host.
 
 **Readiness is part of the punch.** A punched session still owes its own
 handshake, and that handshake owns the session's codec and handler until it
@@ -133,13 +136,17 @@ session ready. `PeerConnectedEvent` therefore always carries a session whose
 handshake is done, which is what makes it the place for the codec and handler,
 exactly like a server's connected event.
 
-The cost is that readiness shares the punch budget: `Host::StartPunch` allows
+The cost is that readiness shares the punch budget: `Host::Punch` allows
 `PunchOffer::timeout` for the punch and then the same again for the handshake,
 so a peer that answers but never settles fails with `Result::Timeout` after
 roughly twice the value.
 
-One more: **a relayed session's `remote_address()` is the relay**, not the
-peer. That is the tell, if you want to know which path won.
+Two more. **A relayed session's `remote_address()` is the relay**, not the
+peer; that is the tell, if you want to know which path won. And **`Stop()`,
+`Disconnect()` and the destructors join the thread the callbacks run on**, so
+calling them from inside a gather or punch callback, or any locator event,
+deadlocks. Hand that decision to another thread, the way you would with a
+server's connected event.
 
 ## The relay
 
@@ -180,14 +187,16 @@ To run one with the shipped rendezvous:
 and `--relay-ports min-max` the range allocations come from, which is what
 your firewall rule opens for UDP; without a range the OS picks ephemeral
 ports. `--relay-host` names the relay's public host when it is not the one
-peers reached the rendezvous at. Embedding it is the same knobs on
-`RendezvousServer::Config`: `relay_enabled`, `relay` (a
-`RelayServer::Config`) and `relay_address`.
+peers reached the rendezvous at; it is resolved once at start, which fails
+rather than run with a name that does not resolve. Embedding it is the same
+knobs on `RendezvousServer::Config`: `relay_enabled`, `relay` (a
+`RelayServer::Config`) and `relay_host`.
 
 Every allocation costs the relay host a port and, once used, the bandwidth
 of one connection in both directions. `RelayMetrics` (see
 [Metrics](Metrics#relay-counters)) says how many are live and how much is
-flowing.
+flowing, and `RelayServer::Free(port)` hands one back early when the broker
+knows the pairing is over, rather than waiting for its timers.
 
 ## Bringing your own broker
 
@@ -206,8 +215,9 @@ pieces stack up the same way:
    the other's candidates reflexive first, then host, then the Relayed one
    with the port and token, the same on both sides. Pick a `punch_id` both
    sides get.
-4. Each side calls `Host::StartPunch` with its offer and `is_initiator` from
-   `p2p::IsInitiator`.
+4. Each side calls `Host::Punch` with its offer and `is_initiator` from
+   `p2p::IsInitiator`, and `Free()`s the allocation when it knows the
+   pairing is over, if it ever does.
 
 znet's own packets use an unspecified host (`0.0.0.0`) on a reflector or
 relayed candidate to mean "the host you reached me at", resolved by the
@@ -225,8 +235,8 @@ relying on hairpinning, and a dead candidate costs a datagram rather than a
 share of the budget. The punched session's own handshake is what confirms the
 right host answered.
 
-Punching without a broker at all, the candidate list `Host::StartPunch` takes
-is the peer's addresses however you exchanged them; `Host::Gather` is the half
+Punching without a broker at all, the candidate list `Host::Punch` takes is
+the peer's addresses however you exchanged them; `Host::Gather` is the half
 of that exchange you produce.
 
 ## Limits
@@ -264,15 +274,22 @@ apart, under `znet/p2p/tcp/` and namespace `p2p::tcp`:
   done. It fires the same events and stops once the punch resolves either
   way, so its `Wait()` returns then.
 
-A rendezvous brokering TCP hands a `p2p::PeerLocator` an offer it fails with
-`Result::InvalidBackend`, and the other way round.
+A rendezvous brokering TCP says so in its welcome, and a `p2p::PeerLocator`
+fails there with `Result::InvalidBackend` in the Link phase; the other way
+round likewise. Both locators share a class name across two namespaces,
+which a `using namespace` on both makes ambiguous; qualify one.
 
 ## When it fails
 
 Every failure surfaces as a `PeerLocatorFailedEvent` carrying the phase, a
 `Result` reason and the peer name being sought:
 
-- `PeerLocatorPhase::Link` - the connection to the rendezvous died.
+- `PeerLocatorPhase::Link` - the connection to the rendezvous could not be
+  made (`Result::CannotConnect`), or the rendezvous is the wrong kind: it
+  speaks another protocol version (`Result::IncompatibleVersion`) or brokers
+  the other transport (`Result::InvalidBackend`), both known from its
+  welcome and refused before anything is gathered or asked. A link that dies
+  later fires `PeerLocatorCloseEvent` alone.
 - `PeerLocatorPhase::Gather` - the host was stopped under the gathering
   (`Result::AlreadyStopped`). A reflector that never answers is not a
   failure: the gathering goes out with the host candidates, and the
@@ -324,8 +341,11 @@ default 10 s) bounds the requests one connected client may make; a gathering
 and a connect-peer both count, and a client over the limit is dropped, with
 the connection throttle pricing the reconnect. Zero disables the limit.
 Peers are named the moment they connect, so there is nothing to repeat for a
-fresh name, and a Relayed candidate a client claims for itself is dropped:
-only the server hands those out.
+fresh name; a Relayed candidate a client claims for itself is dropped, since
+only the server hands those out; and a client is never paired with itself,
+which would otherwise cost a relay port per ask. The welcome carries
+`kRendezvousProtocolVersion`, so a client from another generation of the
+protocol fails at once instead of waiting for a name that never comes.
 
 ## Status
 

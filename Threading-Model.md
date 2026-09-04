@@ -29,10 +29,12 @@ socket and routes them to the right session.
 | Relay | `p2p::RelayServer` runs one thread that polls its sockets; `Allocate()` and `metrics()` are safe from any thread |
 
 All of them nap after an idle pass rather than spinning. A locator's own
-events come from elsewhere again: the name and an Exchange failure fire on
-the link client's loop, `p2p::PeerLocator` reports each gather and punch from
-the host tick, and `tcp::PeerLocator` reports its punch from an internal
-worker. See [Peer-to-Peer](Peer-to-Peer).
+events come from elsewhere again. `p2p::PeerLocator` fires
+`PeerLocatorReadyEvent` and `PeerConnectedEvent` from the host tick, since
+the gathering and the punch resolve there, and the Link, Exchange and close
+events from the link client's loop. `tcp::PeerLocator` fires the name and an
+Exchange failure on the link client's loop and its punch outcome from an
+internal worker. See [Peer-to-Peer](Peer-to-Peer).
 
 Workers get sessions by least-loaded assignment at promotion. A session stays
 with its worker for life, so all of *one* session's callbacks are serialized.
@@ -118,8 +120,10 @@ returns and you keep the session it produced.
 Destroying a `Server` or `Client` stops and joins its threads, so no callback can
 be running once the destructor returns. Do not destroy either from inside its own
 callback. A `p2p::Host`, both locators and a `p2p::RelayServer` do the same,
-and `Host::Stop` also resolves every gather and punch still outstanding with
-`Result::AlreadyStopped` rather than dropping the callback.
+so `Host::Stop` and `PeerLocator::Disconnect` are off limits inside a gather
+or punch callback or a locator event too; `Host::Stop` also resolves every
+gather and punch still outstanding with `Result::AlreadyStopped` rather than
+dropping the callback, including one queued while it runs.
 
 ## Debug assertions
 
