@@ -352,6 +352,7 @@ What `Host::Punch` takes; a locator fills it from the rendezvous.
 | `relay_enabled` | false | Run a `RelayServer` alongside |
 | `relay` | `RelayServerConfig{}` | Its configuration |
 | `relay_host` | `""` | The host peers reach the relay at; empty means the host they reached the rendezvous at. Resolved once at `Start()`, which fails with `InvalidAddress` if it does not |
+| `extra_reflectors` | `{}` | Reflectors advertised beside the embedded relay, each an `InetAddress`. A second one on a distinct IP is what lets a peer tell a symmetric NAT from a punchable one; without it every gather reports `Unknown`. Capped at `kMaxReflectors` |
 
 ### RelayServerConfig
 

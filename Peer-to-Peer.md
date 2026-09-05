@@ -96,14 +96,17 @@ See [Configuration Reference](Configuration-Reference#peer-to-peer).
 
 | Event | When | Accessors |
 | --- | --- | --- |
-| `PeerLocatorReadyEvent` | Named by the rendezvous and the gathering sent | `peer_name()`, `endpoint()` |
+| `PeerLocatorReadyEvent` | Named by the rendezvous and the gathering sent | `peer_name()`, `endpoint()`, `nat_type()` |
 | `PeerConnectedEvent` | A punch landed and the session is ready | `session()`, `punch_id()`, `self_peer_name()`, `target_peer_name()` |
 | `PeerLocatorFailedEvent` | Something on the way to a peer failed | `phase()`, `reason()`, `target_peer()` |
 | `PeerLocatorCloseEvent` | The link to the rendezvous ended | None |
 
 `endpoint()` is the public mapping other peers will be told to punch: what
 the reflector saw, or, when there was none, the address the rendezvous
-observed at the punch port.
+observed at the punch port. `nat_type()` is the verdict from gathering:
+`EndpointIndependent` when two reflectors on distinct IPs agree on the mapping
+(a punchable NAT), `AddressDependent` when they differ (symmetric), or
+`Unknown` when fewer than two distinct reflectors answered.
 
 ## Three things that catch people out
 
@@ -251,10 +254,15 @@ switch that forces the relay to carry the session.
 ## Limits
 
 A symmetric NAT assigns a different external port per destination, so the
-mapping a reflector reports is not the one the peer must send to; the punch
-fails and the relay carries the connection instead. Two reflectors that
-report different mappings would reveal that up front, which is on the TODO
-list, so today such a peer still waits out `relay_delay`.
+mapping a reflector reports is not the one the peer must send to, and a direct
+punch fails. Gathering from two reflectors on distinct IPs reveals this: their
+mappings agreeing is an endpoint-independent NAT, differing is a symmetric one,
+reported as `GatherResult::nat_type`. A symmetric verdict drops `relay_delay`
+so the relay carries from the outset instead of after a doomed wait, and when
+the mapping advances sequentially the predicted next ports are offered as extra
+candidates to punch. Without two distinct-IP reflectors the verdict is
+`Unknown` and a symmetric peer still waits out `relay_delay` before the relay
+takes over.
 
 Without a relay, a punch that fails simply fails, and your application
 decides what to do next.

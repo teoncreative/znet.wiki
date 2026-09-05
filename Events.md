@@ -75,7 +75,7 @@ Covered in [Peer-to-Peer](Peer-to-Peer): `PeerLocatorReadyEvent`,
 
 `p2p::Host`, the shared socket everything punches from, is the exception: it
 reports each gather through the `GatherCallback` passed to `Gather` and each
-punch through the `PunchCallback` passed to `StartPunch`, rather than through
+punch through the `PunchCallback` passed to `Punch`, rather than through
 events. Both run on the host's own thread, the punch one only once the
 punched session has finished its handshake, so setting a codec and handler
 inside it is the same pattern as a connected event. `p2p::PeerLocator` is
