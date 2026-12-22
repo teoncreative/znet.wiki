@@ -76,10 +76,12 @@ Covered in [Peer-to-Peer](Peer-to-Peer): `PeerLocatorReadyEvent`,
 `p2p::Agent`, the shared socket everything punches from, is the exception: it
 reports each gather through the `GatherCallback` passed to `Gather` and each
 punch through the `PunchCallback` passed to `Punch`, rather than through
-events. Both run on the agent's own thread, the punch one only once the
-punched session has finished its handshake, so setting a codec and handler
-inside it is the same pattern as a connected event. `p2p::PeerLocator` is
-what turns those callbacks into the events above.
+events. Both run on the agent's own thread, except that a punch refused up
+front, or a call on a stopped agent, answers on the caller's thread, and
+`Stop()` answers what is outstanding on its own caller's. A punch succeeds only
+once the punched session has finished its handshake, so setting a codec and
+handler inside it is the same pattern as a connected event. `p2p::PeerLocator`
+is what turns those callbacks into the events above.
 
 ## Which thread calls you
 

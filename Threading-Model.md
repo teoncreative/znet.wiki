@@ -26,9 +26,9 @@ socket and routes them to the right session.
 | --- | --- |
 | Agent tick | `p2p::Agent` reads its one UDP socket, drives the gathers and punches still in flight, and does the reads, handlers, encodes and flushes of every session it punched |
 | Session | A session `p2p::tcp::PunchSync` produced drives itself the same way |
-| Traversal | `p2p::TraversalServer` runs one thread that polls its socket; `relay()->Allocate()` and the metrics accessors are safe from any thread |
+| Traversal | `p2p::TraversalServer` runs one thread that blocks on its socket; `relay()->Allocate()`, `relay()->Free()` and the metrics accessors are safe from any thread |
 
-All of them nap after an idle pass rather than spinning. A locator's own
+The first two nap after an idle pass rather than spinning. A locator's own
 events come from elsewhere again. `p2p::PeerLocator` fires
 `PeerLocatorReadyEvent` and `PeerConnectedEvent` from the agent tick, since
 the gathering and the punch resolve there, and the Link, Exchange and close

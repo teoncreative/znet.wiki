@@ -31,10 +31,12 @@ The whole module is [experimental](API-Stability); the pieces under
 | `p2p::PeerLocator` | The whole flow over znet's rendezvous, for two players or a mesh |
 | `p2p::RendezvousServer` | The broker, embeddable, with an optional relay of its own |
 | `p2p::TraversalServer` | A single-purpose `Reflector` and `Relay` on one port, embeddable in any broker |
+| `p2p::RelayKeys`, `p2p::RelayPairing` | Signs and checks the tokens a relay asks for; `znet/p2p/relay_token.h` |
 | `p2p::IsInitiator` | The tiebreak: of two peers, exactly one gets `true` |
 | `p2p::tcp::PunchSync`, `p2p::tcp::PeerLocator` | TCP hole punching, kept apart; see [TCP](#tcp) |
 | `p2p::internal` | The state machines the agent drives (`ZDTPunch`, `ReflectProbe`), `LocalCandidates`, and the offline datagram builders, for anyone assembling the steps differently |
 | `rendezvous-server` | A ready-to-run rendezvous, with `--relay` |
+| `traversal-server` | A ready-to-run relay and reflector for a broker elsewhere |
 
 ## Usage
 
@@ -169,18 +171,20 @@ peer bound on that channel; the receiving peer routes by the channel and
 strips the header before the transport sees the datagram. The ZDT handshake
 and the session's key exchange run through it unchanged, so the relay holds
 nothing that decrypts and never inspects more than the header and, on a bind
-or a probe, the offline header.
+or a probe, the offline header and the token.
 
 Safety comes from the signed token (good for one side of one pairing on one
 relay, for a short time), a side staying with the first address that bound it,
 forwarding nothing from a source that never bound the channel it names,
 freeing pairings that stay half bound for `bind_timeout` or go idle for
-`idle_timeout`, a limit on what one may carry, and a cap on how many exist.
+`idle_timeout`, and a cap on how many exist. A token or the relay's own
+configuration can also limit what a pairing carries; by default nothing does.
 Over its limit a pairing behaves like a slow link: a short queue, whose delay
 makes ZDT slow down, then loss.
 Cost: a forwarded datagram is one `recvfrom` into a stack buffer, a hash
 lookup on the channel, a compare against two addresses and one `sendto`,
-without an allocation; one thread blocks on the one socket. A pairing costs
+without an allocation, unless a limit holds it back, which copies it into a
+queue; one thread blocks on the one socket. A pairing costs
 memory rather than a port or a descriptor, so `max_allocations` is what
 bounds the relay, and a relayed session pays four bytes of MTU for the header.
 
@@ -205,23 +209,33 @@ Embedding it is the same knobs on `RendezvousServerConfig`:
 A pairing that gets used costs the relay host the bandwidth of one
 connection in both directions. `RelayMetrics` (see
 [Metrics](Metrics#traversal-counters)) says how many are live and how much is
-flowing, and `relay()->Free(pairing.id)` hands one back early when the
-broker knows the pairing is over, rather than waiting for its timers.
+flowing. The timers hand a pairing back; a broker with a `TraversalServer` of
+its own can do it early with `relay()->Free(pairing.id)`. The tokens could open
+it again until they expire.
 
 ### On its own
 
 A relay does not have to live inside the broker. Both share a `RelayKeys`, the
 broker signs with `RelayKeys::SignPair(relay_id, lifetime, limit_kbps)`, and the
-two never talk to each other. That is how one broker uses relays in several
-regions:
+two never talk to each other. That is how a broker of your own uses relays in
+several regions; `RendezvousServer` only hands out the one it embeds:
 
 ```bash
 export ZNET_RELAY_KEYS="1:$(head -c 32 /dev/urandom | base64 -w0)"
 ./build/traversal-server/traversal-server --id eu-1
 ```
 
-`--load-file` keeps writing the number of pairings to a file, for whatever tells
-the broker which relays run. The token's bytes are laid out in
+The broker loads the same string with `RelayKeys::Parse` and signs for the same
+id. Keys are written `id:base64,id:base64`, with ids from 0 to 255 and at least
+32 bytes each. The first one signs and all of them verify, so a new key goes in
+front everywhere, and the old one leaves once its last tokens have expired.
+Tokens expire by the clock, so both machines need the right time.
+
+`--port` is 5002 unless set and `--target` the address to listen on.
+`--max-pairings` and `--max-kbps` are `max_allocations` and
+`max_kbps_per_pairing`. `--reflector-only` relays nothing and needs neither id
+nor keys. `--load-file` writes the number of pairings to a file every two
+seconds, for whatever tells the broker which relays run. The token's bytes are laid out in
 `znet/p2p/relay_token.h`, for brokers that do not use znet.
 
 ## Bringing your own broker
@@ -229,8 +243,9 @@ the broker which relays run. The token's bytes are laid out in
 A game with a master server of its own does not need `RendezvousServer`; the
 pieces stack up the same way:
 
-1. Run a `TraversalServer` in the master and tell peers its `address()`, so
-   they gather against it. Without one, `Agent::Gather` with no
+1. Run a `TraversalServer` in the master and tell peers its public host and
+   port, so they gather against it. `address()` is what it is bound to, which
+   by default is `0.0.0.0`. Without one, `Agent::Gather` with no
    reflectors still yields the host candidates, and your broker can add a
    Reflexive candidate from the address it observed the peer at, paired with
    the peer's punch port.
@@ -239,11 +254,11 @@ pieces stack up the same way:
    `Buffer` the way znet's own packets do, capped at `p2p::kMaxCandidates`.
 3. When two peers should meet, `relay()->Allocate()` once, then build both
    offers: the other's candidates reflexive first, then host, then the Relayed
-   one with the relay's address and `tokens[0]` for one side, `tokens[1]` for
+   one with the relay's public address and `tokens[0]` for one side, `tokens[1]` for
    the other. Pick a `punch_id` both sides get.
 4. Each side calls `Agent::Punch` with its offer and `is_initiator` from
-   `p2p::IsInitiator`, and frees the allocation with `relay()->Free()` when it
-   knows the pairing is over, if it ever does.
+   `p2p::IsInitiator`. The broker may free the pairing with `relay()->Free()`
+   when it knows that it is over; otherwise the timers do.
 
 znet's own packets use an unspecified host (`0.0.0.0`) on a reflector or
 relayed candidate to mean "the host you reached me at", resolved by the
@@ -255,7 +270,7 @@ gathers, registers and punches on the offer it gets back.
 ## Same-network peers
 
 Gathering reports every local IPv4 address at the punch port as a Host
-candidate, loopback last, and the broker passes them all on, minus any that
+candidate, loopback last, without link-local ones and container bridges, and the broker passes them all on, minus any that
 merely repeats the reflexive one. A multi-homed host cannot know which of its
 addresses the peer shares, so it offers all of them; `p2p::kMaxCandidates`
 caps a list at 32. The punch races every candidate at once and the first
@@ -277,7 +292,8 @@ A symmetric NAT assigns a different external port per destination, so the
 mapping a reflector reports is not the one the peer must send to, and a direct
 punch fails. Gathering from two reflectors on distinct IPs reveals this: their
 mappings agreeing is an endpoint-independent NAT, differing is a symmetric one,
-reported as `GatherResult::nat_type`. A symmetric verdict drops `relay_delay`
+reported as `GatherResult::nat_type`. On a symmetric verdict `PeerLocator` drops
+`relay_delay`, which you do yourself when you call `Agent::Punch`,
 so the relay carries from the outset instead of after a doomed wait, and when
 the mapping advances sequentially the predicted next ports are offered as extra
 candidates to punch. Without two distinct-IP reflectors the verdict is
@@ -318,11 +334,12 @@ which a `using namespace` on both makes ambiguous; qualify one.
 
 ## When it fails
 
-Every failure surfaces as a `PeerLocatorFailedEvent` carrying the phase, a
-`Result` reason and the peer name being sought:
+A rendezvous that cannot be reached is what `Connect()` returns, without an
+event. Every later failure surfaces as a `PeerLocatorFailedEvent` carrying the
+phase, a `Result` reason and the peer name being sought:
 
-- `PeerLocatorPhase::Link` - the connection to the rendezvous could not be
-  made (`Result::CannotConnect`), or the rendezvous is the wrong kind: it
+- `PeerLocatorPhase::Link` - the link died during its handshake
+  (`Result::CannotConnect`), or the rendezvous is the wrong kind: it
   speaks another protocol version (`Result::IncompatibleVersion`) or brokers
   the other transport (`Result::InvalidBackend`), both known from its
   welcome and refused before anything is gathered or asked. A link that dies
@@ -380,8 +397,8 @@ and a connect-peer both count, and a client over the limit is dropped, with
 the connection throttle pricing the reconnect. Zero disables the limit.
 Peers are named the moment they connect, so there is nothing to repeat for a
 fresh name; a Relayed candidate a client claims for itself is dropped, since
-only the server hands those out; and a client is never paired with itself,
-which would otherwise cost a relay pairing per ask. The welcome carries
+only the server hands those out; and a client is never paired with itself. The
+welcome carries
 `kRendezvousProtocolVersion`, so a client from another generation of the
 protocol fails at once instead of waiting for a name that never comes.
 
@@ -391,3 +408,13 @@ The module is younger than the rest of the library and marked experimental.
 The flow runs end to end in `tests/locator.cc` over both transports, the
 mesh in `tests/p2p_agent.cc`, gathering in `tests/gather.cc`, and the relay,
 alone and under a punch that cannot go direct, in `tests/traversal.cc`.
+
+What moved:
+
+- 4.3.0 renamed `p2p::Host` to `p2p::Agent`, and `p2p::RelayServer` to
+  `p2p::TraversalServer` with a `Relay` and a `Reflector` inside.
+- After 4.3.0, a relay checks signed tokens instead of remembering random ones,
+  so it can run away from the broker. `Relay::Allocate` fills a `RelayPairing`
+  with one token per side, `Relay::Free` takes the pairing's id, and
+  `Candidate::relay_token` is a `RelayToken`. The rendezvous protocol is
+  version 3.

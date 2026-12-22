@@ -179,11 +179,11 @@ below what the window actually allows.
 | --- | --- | --- |
 | `enable_connection_migration` | false | Stamp every datagram with an 8-byte connection id so a peer can be found again after its source address changes |
 
-Off by default, and both ends must set it. It lays the wire for keeping a
-session alive across a network change: the id is this endpoint's guid, and it
-costs 8 bytes of MTU. The routing that acts on it, path-validating a new
-address before the send target follows it, is not built yet, so today a
-receiver reads the id and ignores it.
+Off by default, and both ends must set it. It keeps a session alive across a
+network change: the id is this endpoint's guid, and it costs 8 bytes of MTU. A
+receiver that sees a known id from a new address challenges that address, and
+moves the session there once it answered. `Client::Rebind` and `Agent::Rebind`
+move the local end to another address. Relayed sessions do not move.
 
 ### Handshake and MTU
 
@@ -322,7 +322,7 @@ What `Agent::Punch` takes; a locator fills it from the rendezvous.
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `candidates` | | The peer's, every one raced at once |
+| `candidates` | | The peer's, every one raced at once. A Relayed one needs its `relay_token`, or the punch is refused with `Result::InvalidArgument` |
 | `punch_id` | 0 | Broker-issued, the same on both sides; `IsInitiator` derives the tiebreak from it |
 | `is_initiator` | false | Exactly one of the two peers passes true |
 | `timeout` | 5000 ms | For the punch, then again for the handshake |
@@ -336,7 +336,8 @@ What `Agent::Punch` takes; a locator fills it from the rendezvous.
 | `agent` | `AgentConfig{}` | The punch socket, as above |
 | `gather_timeout` | 2000 ms | How long the reflectors get before the gathering goes out with whatever came back |
 | `punch_timeout` | 5000 ms | `PunchOffer::timeout` for every punch |
-| `relay_delay` | 1000 ms | `PunchOffer::relay_delay` for every punch |
+| `relay_delay` | 1000 ms | `PunchOffer::relay_delay` for every punch, unless this side's NAT is symmetric |
+| `relocate_trigger` | `Manual` | After a network change, `PeerLocator::Relocate()` gathers again and asks every connected peer for a new punch. `Manual` leaves the call to you. `Watch` is not implemented and only logs a warning |
 
 `tcp::PeerLocatorConfig` has `server_address`, `server_port` and a
 `punch_timeout` (5000 ms) only.
@@ -357,7 +358,8 @@ What `Agent::Punch` takes; a locator fills it from the rendezvous.
 ### TraversalServerConfig
 
 One server on one UDP port running a single-purpose `Reflector` and a
-single-purpose `Relay`; either half can be turned off.
+single-purpose `Relay`; either half can be turned off, and its accessor is null
+then. With both off `Start()` returns `Result::InvalidArgument`.
 
 | Option | Default | Notes |
 | --- | --- | --- |

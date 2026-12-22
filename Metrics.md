@@ -188,7 +188,7 @@ are.
 | `binds_accepted` | Sources that took a side with a valid token |
 | `binds_refused` | A forged, expired or foreign token, a side that is taken, or no room for another pairing |
 | `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |
-| `datagrams_dropped` | An unknown channel, a source that never bound it, or before the other side did |
+| `datagrams_dropped` | An unknown channel, a source that never bound it, before the other side did, or nothing a relay knows |
 | `datagrams_limited` | Dropped because the pairing was over its limit and its queue full |
 
 `ReflectorMetrics`:
@@ -201,6 +201,6 @@ are.
 `binds_accepted` at about twice `allocations_total` is the healthy picture: both
 peers bind right away, most then punch direct and let the pairing go idle.
 `binds_refused` rising on its own means a broker with other keys, another relay
-id or a wrong clock. `datagrams_limited` rising means the limit is too tight for
+id or a wrong clock, or a relay that is at `max_allocations`. `datagrams_limited` rising means the limit is too tight for
 the game.
 
