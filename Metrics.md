@@ -168,13 +168,17 @@ spoofed-source flood being turned away, which is what those mechanisms are for.
 Rising `datagrams_unroutable` on its own more often means peers whose NAT
 mapping changed than an attack.
 
-## Relay counters
+## Traversal counters
 
-`RelayServer::metrics()` returns a `RelayMetrics`, zeroed with metrics
-compiled out. The struct lives in `znet/p2p/relay_server.h` rather than
-`metrics.h`, since it is experimental with the rest of the relay.
+A `TraversalServer`'s two halves keep their own counters. `relay()->metrics()`
+returns a `RelayMetrics` and `reflector()->metrics()` returns a
+`ReflectorMetrics`, both zeroed with metrics compiled out. The structs live in
+`znet/p2p/traversal_server.h` rather than `metrics.h`, since they are
+experimental with the rest of traversal.
 [Peer-to-Peer](Peer-to-Peer#the-relay) says what an allocation and a bind
 are.
+
+`RelayMetrics`:
 
 | Counter | Meaning |
 | --- | --- |
@@ -185,6 +189,11 @@ are.
 | `binds_refused` | Wrong token, or both slots already taken |
 | `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |
 | `datagrams_dropped` | An unknown channel, a source that never bound it, or before the other side did |
+
+`ReflectorMetrics`:
+
+| Counter | Meaning |
+| --- | --- |
 | `probes_answered` | `Reflect` probes answered |
 | `probes_refused` | Too short to be safe against amplification, or over the per-source throttle |
 

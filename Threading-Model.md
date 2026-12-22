@@ -20,17 +20,17 @@ than on the thread that created the server or client. This page is the contract.
 A ZDT server adds a receive thread that takes datagrams off the shared UDP
 socket and routes them to the right session.
 
-**P2P:** one thread for everything on a host, or one per TCP-punched session.
+**P2P:** one thread for everything on an agent, or one per TCP-punched session.
 
 | Thread | Runs |
 | --- | --- |
-| Host tick | `p2p::Host` reads its one UDP socket, drives the gathers and punches still in flight, and does the reads, handlers, encodes and flushes of every session it punched |
+| Agent tick | `p2p::Agent` reads its one UDP socket, drives the gathers and punches still in flight, and does the reads, handlers, encodes and flushes of every session it punched |
 | Session | A session `p2p::tcp::PunchSync` produced drives itself the same way |
-| Relay | `p2p::RelayServer` runs one thread that polls its sockets; `Allocate()` and `metrics()` are safe from any thread |
+| Traversal | `p2p::TraversalServer` runs one thread that polls its socket; `relay()->Allocate()` and the metrics accessors are safe from any thread |
 
 All of them nap after an idle pass rather than spinning. A locator's own
 events come from elsewhere again. `p2p::PeerLocator` fires
-`PeerLocatorReadyEvent` and `PeerConnectedEvent` from the host tick, since
+`PeerLocatorReadyEvent` and `PeerConnectedEvent` from the agent tick, since
 the gathering and the punch resolve there, and the Link, Exchange and close
 events from the link client's loop. `tcp::PeerLocator` fires the name and an
 Exchange failure on the link client's loop and its punch outcome from an
@@ -45,7 +45,7 @@ its handshake completes.
 
 | Your code | Called on |
 | --- | --- |
-| Event callback | The thread that owns the session: a worker, the acceptor for a not-yet-promoted session, the client's loop, or a p2p host's tick |
+| Event callback | The thread that owns the session: a worker, the acceptor for a not-yet-promoted session, the client's loop, or a p2p agent's tick |
 | `OnPacket` handlers | The same |
 | `SerializeTyped` | Whichever thread encodes: a server worker, or on a client either its loop or its encoder |
 | `DeserializeTyped` | The session's owning thread |
@@ -65,7 +65,7 @@ protect state belonging to a single session.
 across sessions, a room list, a player registry, a shared codec, is touched
 concurrently and needs its own synchronization. A shared `Codec` is safe because
 serializers are stateless and it is not mutated after setup; mutating one while
-sessions are live is not. A mesh is the exception: every session a `p2p::Host`
+sessions are live is not. A mesh is the exception: every session a `p2p::Agent`
 punched shares its one tick thread, so those are serialized against each other.
 
 **Your handler blocks its session's thread.** On a server that thread is also
@@ -119,9 +119,9 @@ returns and you keep the session it produced.
 
 Destroying a `Server` or `Client` stops and joins its threads, so no callback can
 be running once the destructor returns. Do not destroy either from inside its own
-callback. A `p2p::Host`, both locators and a `p2p::RelayServer` do the same,
-so `Host::Stop` and `PeerLocator::Disconnect` are off limits inside a gather
-or punch callback or a locator event too; `Host::Stop` also resolves every
+callback. A `p2p::Agent`, both locators and a `p2p::TraversalServer` do the same,
+so `Agent::Stop` and `PeerLocator::Disconnect` are off limits inside a gather
+or punch callback or a locator event too; `Agent::Stop` also resolves every
 gather and punch still outstanding with `Result::AlreadyStopped` rather than
 dropping the callback, including one queued while it runs.
 

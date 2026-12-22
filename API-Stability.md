@@ -44,7 +44,7 @@ shape is settled. Namespaces `znet::detail`, `znet::backends` and
 | `znet/init.h`, `logger.h`, `util.h`, `version.h`, `compat.h` | stable | |
 | `znet/p2p.h` and everything under `znet/p2p/` | experimental | Gathering, the rendezvous protocol, the relay and both locators are new in 4.1 |
 | `znet/p2p/tcp/*` | experimental | Kept apart from the ZDT path; may be reshaped with it |
-| `znet/p2p/internal/*` | internal | The state machines behind `p2p::Host` |
+| `znet/p2p/internal/*` | internal | The state machines behind `p2p::Agent` |
 | `znet/admission.h` | internal | Driven through `ServerOptions`, which is stable |
 | `znet/transport.h` | internal | The transport interface; no third-party transports yet |
 | `znet/interface.h`, `task.h`, `scheduler.h`, `worker_signal.h`, `signal_handler.h` | internal | Threading plumbing |

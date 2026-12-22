@@ -16,24 +16,24 @@ The whole module is [experimental](API-Stability); the pieces under
 
 | Step | Call | What happens |
 | --- | --- | --- |
-| Gather | `Host::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `RelayServer`'s address) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
+| Gather | `Agent::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `TraversalServer`'s address) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
 | Exchange | a broker | Pairs two gatherings. Each side gets a `PunchOffer` holding the other's candidates, reflexive first, then host, then a Relayed one the broker allocated on its relay. `RendezvousServer` is znet's broker; the section below is for bringing your own |
-| Punch | `Host::Punch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
-| Session | the callback | Fires on the host's thread with a session whose handshake has finished, so its codec and handler belong right there |
+| Punch | `Agent::Punch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
+| Session | the callback | Fires on the agent's thread with a session whose handshake has finished, so its codec and handler belong right there |
 
 ## The pieces
 
 | | |
 | --- | --- |
-| `p2p::Host` | The one UDP socket everything happens on: the gathering, the punches in flight and the sessions they become, driven by one thread |
+| `p2p::Agent` | The one UDP socket everything happens on: the gathering, the punches in flight and the sessions they become, driven by one thread |
 | `p2p::Candidate`, `p2p::PunchOffer` | A typed address and everything one peer punches from; `znet/p2p/punch.h` |
 | `p2p/events.h` | The locator events and `PeerLocatorPhase`, shared by both locators |
 | `p2p::PeerLocator` | The whole flow over znet's rendezvous, for two players or a mesh |
 | `p2p::RendezvousServer` | The broker, embeddable, with an optional relay of its own |
-| `p2p::RelayServer` | The relay and the reflector, embeddable in any broker |
+| `p2p::TraversalServer` | A single-purpose `Reflector` and `Relay` on one port, embeddable in any broker |
 | `p2p::IsInitiator` | The tiebreak: of two peers, exactly one gets `true` |
 | `p2p::tcp::PunchSync`, `p2p::tcp::PeerLocator` | TCP hole punching, kept apart; see [TCP](#tcp) |
-| `p2p::internal` | The state machines the host drives (`ZDTPunch`, `ReflectProbe`), `LocalCandidates`, and the offline datagram builders, for anyone assembling the steps differently |
+| `p2p::internal` | The state machines the agent drives (`ZDTPunch`, `ReflectProbe`), `LocalCandidates`, and the offline datagram builders, for anyone assembling the steps differently |
 | `rendezvous-server` | A ready-to-run rendezvous, with `--relay` |
 
 ## Usage
@@ -87,7 +87,7 @@ int RunPeer() {
 }
 ```
 
-`PeerLocatorConfig` also carries the punch socket's own `HostConfig`
+`PeerLocatorConfig` also carries the punch socket's own `AgentConfig`
 (bind address and the session options every punched session is built with)
 and the three timers: `gather_timeout`, `punch_timeout` and `relay_delay`.
 See [Configuration Reference](Configuration-Reference#peer-to-peer).
@@ -121,7 +121,7 @@ each session somewhere that outlives the event.
 tiebreak both would wait for the other. `p2p::IsInitiator` derives the answer
 from the punch id and the two names, so the two sides always disagree: exactly
 one gets `true`. The same holds for `PunchOffer::is_initiator` when you drive
-`Host::Punch` yourself: exactly one side passes `true`, and two `false`s time
+`Agent::Punch` yourself: exactly one side passes `true`, and two `false`s time
 out with nothing to say why.
 
 That flag is also the session's `is_initiator`, and there it means the
@@ -129,17 +129,17 @@ That flag is also the session's `is_initiator`, and there it means the
 states, so the peer that gets `false` is the accepting side and its `options`
 decide encryption and compression. See
 [Encryption and Compression](Encryption-and-Compression). Those options are
-`HostConfig::session_options`, reached through `PeerLocatorConfig::host`
-when the locator owns the host.
+`AgentConfig::session_options`, reached through `PeerLocatorConfig::agent`
+when the locator owns the agent.
 
 **Readiness is part of the punch.** A punched session still owes its own
 handshake, and that handshake owns the session's codec and handler until it
-lands, so the host holds every punch's callback until its tick sees the
+lands, so the agent holds every punch's callback until its tick sees the
 session ready. `PeerConnectedEvent` therefore always carries a session whose
 handshake is done, which is what makes it the place for the codec and handler,
 exactly like a server's connected event.
 
-The cost is that readiness shares the punch budget: `Host::Punch` allows
+The cost is that readiness shares the punch budget: `Agent::Punch` allows
 `PunchOffer::timeout` for the punch and then the same again for the handshake,
 so a peer that answers but never settles fails with `Result::Timeout` after
 roughly twice the value.
@@ -153,18 +153,19 @@ server's connected event.
 
 ## The relay
 
-`p2p::RelayServer` is what a peer falls back to when no direct candidate
-answers: a symmetric NAT on either side, a NAT that does not preserve ports,
-or a firewall that drops unsolicited UDP.
+A `p2p::TraversalServer` bundles two halves on one UDP port: a `Relay` for the
+fallback path and a `Reflector` for gathering. The relay is what a peer falls
+back to when no direct candidate answers: a symmetric NAT on either side, a NAT
+that does not preserve ports, or a firewall that drops unsolicited UDP.
 
-It works like this. The relay is one UDP port. When a broker pairs two peers
-it calls `RelayServer::Allocate()`, which opens a pairing (a channel number
-and a random 64-bit token) and hands both peers the relay's address and the
-token as a Relayed candidate. Each peer sends `RelayBind` with the token from
+It works like this. The traversal server is one UDP port. When a broker pairs
+two peers it calls `relay()->Allocate()`, which opens a pairing (a channel
+number and a random 64-bit token) and hands both peers the server's address and
+the token as a Relayed candidate. Each peer sends `RelayBind` with the token from
 its punch socket until `RelayBound` comes back naming the channel. From then
 on every datagram it sends to the relay carries a four-byte header (a marker
 byte and the 24-bit channel) and is forwarded, header and all, to the other
-peer bound on that channel; the receiving host routes by the channel and
+peer bound on that channel; the receiving peer routes by the channel and
 strips the header before the transport sees the datagram. The ZDT handshake
 and the session's key exchange run through it unchanged, so the relay holds
 nothing that decrypts and never inspects more than the header and, on a bind
@@ -173,17 +174,17 @@ or a probe, the offline header.
 Safety comes from the token, the two-slot rule (a third source is refused),
 forwarding nothing from a source that never bound the channel it names,
 freeing pairings that nobody binds within `bind_timeout` or that go idle for
-`idle_timeout`, a cap on how many exist, and a per-source throttle on probes.
+`idle_timeout`, and a cap on how many exist.
 Cost: a forwarded datagram is one `recvfrom` into a stack buffer, a hash
 lookup on the channel, a compare against two addresses and one `sendto`,
 without an allocation; one thread blocks on the one socket. A pairing costs
 memory rather than a port or a descriptor, so `max_allocations` is what
 bounds the relay, and a relayed session pays four bytes of MTU for the header.
 
-The same port doubles as the **reflector**: it answers a `Reflect` with the
-address the probe arrived from, which is how `Host::Gather` learns a socket's
-public mapping. A probe is padded to be larger than its answer, so the port
-cannot be used to amplify.
+The other half, the **reflector**, answers a `Reflect` with the address the
+probe arrived from, which is how `Agent::Gather` learns a socket's public
+mapping. A probe is padded to be larger than its answer, so the port cannot be
+used to amplify, and a per-source throttle keeps it a low-rate path.
 
 To run one with the shipped rendezvous:
 
@@ -196,12 +197,12 @@ one UDP port your firewall opens. `--relay-host` names the relay's public
 host when it is not the one peers reached the rendezvous at; it is resolved
 once at start, which fails rather than run with a name that does not resolve.
 Embedding it is the same knobs on `RendezvousServerConfig`:
-`relay_enabled`, `relay` (a `RelayServerConfig`) and `relay_host`.
+`traversal_enabled`, `traversal` (a `TraversalServerConfig`) and `traversal_host`.
 
 A pairing that gets used costs the relay host the bandwidth of one
 connection in both directions. `RelayMetrics` (see
-[Metrics](Metrics#relay-counters)) says how many are live and how much is
-flowing, and `RelayServer::Free(channel)` hands one back early when the
+[Metrics](Metrics#traversal-counters)) says how many are live and how much is
+flowing, and `relay()->Free(channel)` hands one back early when the
 broker knows the pairing is over, rather than waiting for its timers.
 
 ## Bringing your own broker
@@ -209,21 +210,21 @@ broker knows the pairing is over, rather than waiting for its timers.
 A game with a master server of its own does not need `RendezvousServer`; the
 pieces stack up the same way:
 
-1. Run a `RelayServer` in the master and tell peers its `address()`, so
-   they gather against it. Without a relay, `Host::Gather` with no
+1. Run a `TraversalServer` in the master and tell peers its `address()`, so
+   they gather against it. Without one, `Agent::Gather` with no
    reflectors still yields the host candidates, and your broker can add a
    Reflexive candidate from the address it observed the peer at, paired with
    the peer's punch port.
 2. Carry gatherings on your packets. `p2p::detail::WriteCandidates` and
    `ReadCandidates` (in `znet/p2p/rendezvous.h`) put a candidate list on a
    `Buffer` the way znet's own packets do, capped at `p2p::kMaxCandidates`.
-3. When two peers should meet, `Allocate()` once, then build both offers:
-   the other's candidates reflexive first, then host, then the Relayed one
-   with the relay's address and the token, the same on both sides. Pick a
+3. When two peers should meet, `relay()->Allocate()` once, then build both
+   offers: the other's candidates reflexive first, then host, then the Relayed
+   one with the relay's address and the token, the same on both sides. Pick a
    `punch_id` both sides get.
-4. Each side calls `Host::Punch` with its offer and `is_initiator` from
-   `p2p::IsInitiator`, and `Free()`s the allocation when it knows the
-   pairing is over, if it ever does.
+4. Each side calls `Agent::Punch` with its offer and `is_initiator` from
+   `p2p::IsInitiator`, and frees the allocation with `relay()->Free()` when it
+   knows the pairing is over, if it ever does.
 
 znet's own packets use an unspecified host (`0.0.0.0`) on a reflector or
 relayed candidate to mean "the host you reached me at", resolved by the
@@ -244,11 +245,11 @@ relying on hairpinning, and a dead candidate costs a datagram rather than a
 share of the budget. The punched session's own handshake is what confirms the
 right host answered.
 
-Punching without a broker at all, the candidate list `Host::Punch` takes is
-the peer's addresses however you exchanged them; `Host::Gather` is the half
+Punching without a broker at all, the candidate list `Agent::Punch` takes is
+the peer's addresses however you exchanged them; `Agent::Gather` is the half
 of that exchange you produce. The
 [p2p-steps example](https://github.com/teoncreative/znet/tree/main/examples/p2p-steps)
-runs the three steps by hand between two hosts in one process, with a
+runs the three steps by hand between two agents in one process, with a
 switch that forces the relay to carry the session.
 
 ## Limits
@@ -271,10 +272,10 @@ decides what to do next.
 
 `PeerLocator` is the mesh already: it stays on the rendezvous, `AskPeer` may
 be called any number of times, and every punch runs on the one socket
-`p2p::Host` owns, because a NAT hands out one public mapping per socket and
+`p2p::Agent` owns, because a NAT hands out one public mapping per socket and
 every peer must be reached through it. Each success fires its own
-`PeerConnectedEvent`. `host().session_count()` says how many are live, and
-`tests/p2p_host.cc` has a full three-player mesh as a working reference.
+`PeerConnectedEvent`. `agent().session_count()` says how many are live, and
+`tests/p2p_agent.cc` has a full three-player mesh as a working reference.
 
 ## TCP
 
@@ -307,7 +308,7 @@ Every failure surfaces as a `PeerLocatorFailedEvent` carrying the phase, a
   the other transport (`Result::InvalidBackend`), both known from its
   welcome and refused before anything is gathered or asked. A link that dies
   later fires `PeerLocatorCloseEvent` alone.
-- `PeerLocatorPhase::Gather` - the host was stopped under the gathering
+- `PeerLocatorPhase::Gather` - the agent was stopped under the gathering
   (`Result::AlreadyStopped`). A reflector that never answers is not a
   failure: the gathering goes out with the host candidates, and the
   rendezvous fills in its own observation.
@@ -318,7 +319,7 @@ Every failure surfaces as a `PeerLocatorFailedEvent` carrying the phase, a
   is the usual reason, and covers a session that punched through but never
   finished its handshake. `Result::IncompatibleVersion` is a ZDT protocol
   mismatch, `Result::InvalidBackend` an offer for the wrong transport,
-  `Result::AlreadyStopped` a host stopped underneath, and
+  `Result::AlreadyStopped` an agent stopped underneath, and
   `Result::CannotConnect` a session that died before it went ready. A TCP
   punch that met nothing but refusals also reports `Result::CannotConnect`.
 
@@ -369,5 +370,5 @@ protocol fails at once instead of waiting for a name that never comes.
 
 The module is younger than the rest of the library and marked experimental.
 The flow runs end to end in `tests/locator.cc` over both transports, the
-mesh in `tests/p2p_host.cc`, gathering in `tests/gather.cc`, and the relay,
-alone and under a punch that cannot go direct, in `tests/relay.cc`.
+mesh in `tests/p2p_agent.cc`, gathering in `tests/gather.cc`, and the relay,
+alone and under a punch that cannot go direct, in `tests/traversal.cc`.

@@ -73,10 +73,10 @@ not arrive; do not depend on it during teardown.
 Covered in [Peer-to-Peer](Peer-to-Peer): `PeerLocatorReadyEvent`,
 `PeerConnectedEvent`, `PeerLocatorFailedEvent`, `PeerLocatorCloseEvent`.
 
-`p2p::Host`, the shared socket everything punches from, is the exception: it
+`p2p::Agent`, the shared socket everything punches from, is the exception: it
 reports each gather through the `GatherCallback` passed to `Gather` and each
 punch through the `PunchCallback` passed to `Punch`, rather than through
-events. Both run on the host's own thread, the punch one only once the
+events. Both run on the agent's own thread, the punch one only once the
 punched session has finished its handshake, so setting a codec and handler
 inside it is the same pattern as a connected event. `p2p::PeerLocator` is
 what turns those callbacks into the events above.

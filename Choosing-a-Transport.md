@@ -27,7 +27,7 @@ happen; see [Configuration Reference](Configuration-Reference). ZDT refuses a
 `unix:` address outright.
 
 One thing only ZDT can do is the full peer-to-peer flow: gathering, a mesh
-on one socket and the relay fallback. `p2p::Host`, and the `PeerLocator` built
+on one socket and the relay fallback. `p2p::Agent`, and the `PeerLocator` built
 over it, are ZDT only: a NAT hands out one mapping per socket, so every peer
 has to be punched from the same one, which TCP would need a simultaneous open
 per peer for. TCP hole punching exists apart, as `p2p::tcp::PunchSync` and
