@@ -182,13 +182,14 @@ are.
 
 | Counter | Meaning |
 | --- | --- |
-| `allocations_active` | Live allocations, bound or not. **Sampled** |
-| `allocations_total` | Ever allocated |
-| `allocations_expired` | Freed unbound after `bind_timeout`, idle after `idle_timeout`, or by `Free()` |
-| `binds_accepted` | Sources that presented the right token to a free slot |
-| `binds_refused` | Wrong token, or both slots already taken |
+| `allocations_active` | Pairings with at least one side bound. **Sampled** |
+| `allocations_total` | Ever opened, by the first bind |
+| `allocations_expired` | Freed half bound after `bind_timeout`, idle after `idle_timeout`, or by `Free()` |
+| `binds_accepted` | Sources that took a side with a valid token |
+| `binds_refused` | A forged, expired or foreign token, a side that is taken, or no room for another pairing |
 | `datagrams_relayed`, `bytes_relayed` | Forwarded between bound sources |
 | `datagrams_dropped` | An unknown channel, a source that never bound it, or before the other side did |
+| `datagrams_limited` | Dropped because the pairing was over its limit and its queue full |
 
 `ReflectorMetrics`:
 
@@ -197,8 +198,9 @@ are.
 | `probes_answered` | `Reflect` probes answered |
 | `probes_refused` | Too short to be safe against amplification, or over the per-source throttle |
 
-`allocations_total` rising with `allocations_expired` close behind and
-`binds_accepted` at about twice the difference is the healthy picture: every
-pairing got a relay, most punched direct and let it expire, and the rest bound
-it. `binds_refused` rising on its own means someone is guessing tokens.
+`binds_accepted` at about twice `allocations_total` is the healthy picture: both
+peers bind right away, most then punch direct and let the pairing go idle.
+`binds_refused` rising on its own means a broker with other keys, another relay
+id or a wrong clock. `datagrams_limited` rising means the limit is too tight for
+the game.
 

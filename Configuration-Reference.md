@@ -378,7 +378,11 @@ single-purpose `Relay`; either half can be turned off.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `bind_timeout` | 15 s | A pairing nobody has bound both sides of is freed after this |
+| `id` | `""` | Names this relay in tokens. A broker that signs them itself has to use the same one |
+| `keys` | `RelayKeys{}` | What tokens are checked with. Left empty, the relay makes a key of its own and only `Allocate()` can open pairings |
+| `token_lifetime` | 60 s | How long the tokens from `Allocate()` can be used to bind |
+| `max_kbps_per_pairing` | 0 | Caps every pairing, both directions together, whatever its token allows. Zero leaves it to the token |
+| `bind_timeout` | 15 s | A pairing the second side has not joined is freed after this |
 | `idle_timeout` | 30 s | A bound pairing with no traffic is freed after this. ZDT keepalives keep a live session well inside it |
-| `max_allocations` | 4096 | `Allocate()` refuses with `Result::ServerFull` beyond this. Pairings cost memory, not ports, so this is the only bound |
+| `max_allocations` | 4096 | Pairings beyond this are refused, and `Allocate()` says `Result::ServerFull`. Pairings cost memory, not ports, so this is the only bound |
 

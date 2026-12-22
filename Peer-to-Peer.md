@@ -17,7 +17,7 @@ The whole module is [experimental](API-Stability); the pieces under
 | Step | Call | What happens |
 | --- | --- | --- |
 | Gather | `Agent::Gather(reflectors, timeout, callback)` | Host candidates come off the interfaces at the punch port. A Reflexive one comes from asking a reflector (a `TraversalServer`'s address) what public mapping it sees the socket at. Two reflectors reporting different mappings is a symmetric NAT, and both are offered |
-| Exchange | a broker | Pairs two gatherings. Each side gets a `PunchOffer` holding the other's candidates, reflexive first, then host, then a Relayed one the broker allocated on its relay. `RendezvousServer` is znet's broker; the section below is for bringing your own |
+| Exchange | a broker | Pairs two gatherings. Each side gets a `PunchOffer` holding the other's candidates, reflexive first, then host, then a Relayed one with that side's token for a relay. `RendezvousServer` is znet's broker; the section below is for bringing your own |
 | Punch | `Agent::Punch(offer, callback)` | Every candidate is raced at once and the first to answer wins. A Relayed candidate is bound right away but only carries punch traffic after `relay_delay`, so a working direct path always wins and the relay only ever does when nothing else can |
 | Session | the callback | Fires on the agent's thread with a session whose handshake has finished, so its codec and handler belong right there |
 
@@ -159,10 +159,10 @@ back to when no direct candidate answers: a symmetric NAT on either side, a NAT
 that does not preserve ports, or a firewall that drops unsolicited UDP.
 
 It works like this. The traversal server is one UDP port. When a broker pairs
-two peers it calls `relay()->Allocate()`, which opens a pairing (a channel
-number and a random 64-bit token) and hands both peers the server's address and
-the token as a Relayed candidate. Each peer sends `RelayBind` with the token from
-its punch socket until `RelayBound` comes back naming the channel. From then
+two peers it signs two tokens, one per side, and hands each peer the server's
+address and its own token as a Relayed candidate. Each peer sends `RelayBind`
+with its token from its punch socket until `RelayBound` comes back naming the
+channel; the first valid bind opens the pairing. From then
 on every datagram it sends to the relay carries a four-byte header (a marker
 byte and the 24-bit channel) and is forwarded, header and all, to the other
 peer bound on that channel; the receiving peer routes by the channel and
@@ -171,10 +171,13 @@ and the session's key exchange run through it unchanged, so the relay holds
 nothing that decrypts and never inspects more than the header and, on a bind
 or a probe, the offline header.
 
-Safety comes from the token, the two-slot rule (a third source is refused),
+Safety comes from the signed token (good for one side of one pairing on one
+relay, for a short time), a side staying with the first address that bound it,
 forwarding nothing from a source that never bound the channel it names,
-freeing pairings that nobody binds within `bind_timeout` or that go idle for
-`idle_timeout`, and a cap on how many exist.
+freeing pairings that stay half bound for `bind_timeout` or go idle for
+`idle_timeout`, a limit on what one may carry, and a cap on how many exist.
+Over its limit a pairing behaves like a slow link: a short queue, whose delay
+makes ZDT slow down, then loss.
 Cost: a forwarded datagram is one `recvfrom` into a stack buffer, a hash
 lookup on the channel, a compare against two addresses and one `sendto`,
 without an allocation; one thread blocks on the one socket. A pairing costs
@@ -202,8 +205,24 @@ Embedding it is the same knobs on `RendezvousServerConfig`:
 A pairing that gets used costs the relay host the bandwidth of one
 connection in both directions. `RelayMetrics` (see
 [Metrics](Metrics#traversal-counters)) says how many are live and how much is
-flowing, and `relay()->Free(channel)` hands one back early when the
+flowing, and `relay()->Free(pairing.id)` hands one back early when the
 broker knows the pairing is over, rather than waiting for its timers.
+
+### On its own
+
+A relay does not have to live inside the broker. Both share a `RelayKeys`, the
+broker signs with `RelayKeys::SignPair(relay_id, lifetime, limit_kbps)`, and the
+two never talk to each other. That is how one broker uses relays in several
+regions:
+
+```bash
+export ZNET_RELAY_KEYS="1:$(head -c 32 /dev/urandom | base64 -w0)"
+./build/traversal-server/traversal-server --id eu-1
+```
+
+`--load-file` keeps writing the number of pairings to a file, for whatever tells
+the broker which relays run. The token's bytes are laid out in
+`znet/p2p/relay_token.h`, for brokers that do not use znet.
 
 ## Bringing your own broker
 
@@ -220,8 +239,8 @@ pieces stack up the same way:
    `Buffer` the way znet's own packets do, capped at `p2p::kMaxCandidates`.
 3. When two peers should meet, `relay()->Allocate()` once, then build both
    offers: the other's candidates reflexive first, then host, then the Relayed
-   one with the relay's address and the token, the same on both sides. Pick a
-   `punch_id` both sides get.
+   one with the relay's address and `tokens[0]` for one side, `tokens[1]` for
+   the other. Pick a `punch_id` both sides get.
 4. Each side calls `Agent::Punch` with its offer and `is_initiator` from
    `p2p::IsInitiator`, and frees the allocation with `relay()->Free()` when it
    knows the pairing is over, if it ever does.
